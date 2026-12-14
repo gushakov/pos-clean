@@ -37,19 +37,30 @@ htmx + Thymeleaf UI. Tutorial/showcase, not production.
 | Tests | JUnit 5, `spring-boot-starter-webmvc-test`, `-security-test`, ArchUnit 1.5.1 |
 | Persistence | not decided, nothing declared |
 
-Dependencies are declared but nothing uses them yet (no controller, template or
-security configuration).
+`/` and `/webjars/**` are open; every other URL requires login (see extended §Security).
 
 ## Package structure
 
-Root package `com.github.posclean`. Only the generated application class exists; no
-`core/` or `infrastructure/` packages yet.
+Root package `com.github.posclean` (holds `PosCleanApplication`).
+
+| Package | Content |
+|---|---|
+| `core.port` | `ErrorHandlingPresenterOutputPort` |
+| `core.usecase.welcome` | `WelcomeInputPort`, `WelcomeUseCase`, `WelcomePresenterOutputPort` |
+| `infrastructure.config` | `UseCaseConfig` (composition root), `SecurityConfig` |
+| `infrastructure.adapter.web` | `@WebController`, `ViewRenderer`, `AbstractWebPresenter` |
+| `infrastructure.adapter.web.welcome` | `WelcomeController`, `WelcomePresenter` |
+
+Templates: `src/main/resources/templates/<summarygoal>/`, shared ones in `common/`.
+No `core.model` yet.
 
 ## Entry points
 
 - Main class: `com.github.posclean.PosCleanApplication`.
 - `src/main/resources/application.properties`: `spring.application.name=pos-clean` only.
-- Tests: `PosCleanApplicationTests` (generated context-load test).
+- `GET /` → `WelcomeController` → `WelcomeUseCase` → `WelcomePresenter` → `welcome/home`.
+- Tests: `ArchitectureTest` (ArchUnit), `OneWayFlowTest` (rendering through MockMvc),
+  `SecurityConfigTest`, `WelcomeUseCaseTest`.
 
 ## Run and test
 
@@ -77,5 +88,5 @@ required. The exact invocation on this workstation is in the untracked
 
 | Use case | Status |
 |---|---|
-| `welcome` — one htmx/Thymeleaf page styled with Bootstrap 5 | planned, first to implement |
+| `welcome` — `userVisitsWelcomePage`, one Bootstrap page | implemented, minimal (no actor assertion yet) |
 | Process Sale (Larman UC1) | to be designed — see `uc1-process-sale.md` |
