@@ -1,5 +1,6 @@
 package com.github.posclean.core.port.security;
 
+import com.github.posclean.core.model.sale.Sale;
 import com.github.posclean.core.model.user.UserId;
 
 /**
@@ -27,6 +28,18 @@ public interface SecurityOperationsOutputPort {
     default void assertThatUserIsCashier() {
         if (!hasRole(ROLE_CASHIER)) {
             throw new InsufficientPrivilegesError(ROLE_CASHIER);
+        }
+    }
+
+    /**
+     * A sale in progress belongs to the Cashier who started it.
+     *
+     * @throws SaleBelongsToAnotherCashierError if the user did not start the sale
+     * @throws AuthenticationRequiredError      if no user is authenticated
+     */
+    default void assertThatUserIsCashierOfSale(Sale sale) {
+        if (!userUniqueId().equals(sale.getCashierId())) {
+            throw new SaleBelongsToAnotherCashierError(sale.getId());
         }
     }
 

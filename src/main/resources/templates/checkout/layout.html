@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<!-- What the pages of the checkout share. A page takes each part with th:replace. -->
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head th:fragment="head">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Checkout</title>
+    <link rel="stylesheet" th:href="@{/webjars/bootstrap/css/bootstrap.min.css}">
+    <script th:src="@{/webjars/htmx.org/dist/htmx.min.js}" defer></script>
+</head>
+<body>
+<header th:fragment="header" class="d-flex justify-content-between align-items-center mb-4">
+    <h1 class="h3 mb-0">Checkout</h1>
+    <a class="btn btn-outline-secondary btn-sm" th:href="@{/logout}">Sign out</a>
+</header>
+</body>
+</html>

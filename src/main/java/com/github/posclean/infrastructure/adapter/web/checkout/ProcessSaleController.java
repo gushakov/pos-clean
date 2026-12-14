@@ -5,6 +5,7 @@ import com.github.posclean.infrastructure.adapter.web.WebController;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 
 @WebController
@@ -22,6 +23,11 @@ public class ProcessSaleController {
     @PostMapping("/sales")
     public void cashierStartsNewSale() {
         useCase.getObject().cashierStartsNewSale();
+    }
+
+    @GetMapping("/sales/{saleId}")
+    public void cashierRequestsRecovery(@PathVariable String saleId) {
+        useCase.getObject().cashierRequestsRecovery(saleId);
     }
 
 }

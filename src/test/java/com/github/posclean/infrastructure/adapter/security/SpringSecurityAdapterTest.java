@@ -1,8 +1,11 @@
 package com.github.posclean.infrastructure.adapter.security;
 
+import com.github.posclean.core.model.sale.Sale;
+import com.github.posclean.core.model.sale.SaleId;
 import com.github.posclean.core.model.user.UserId;
 import com.github.posclean.core.port.security.AuthenticationRequiredError;
 import com.github.posclean.core.port.security.InsufficientPrivilegesError;
+import com.github.posclean.core.port.security.SaleBelongsToAnotherCashierError;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -38,6 +41,18 @@ class SpringSecurityAdapterTest {
         assertThat(adapter.hasRole("CASHIER")).isFalse();
         assertThatThrownBy(adapter::assertThatUserIsCashier)
                 .isInstanceOfSatisfying(InsufficientPrivilegesError.class,
+                        error -> assertThat(error.isUserAuthenticated()).isTrue());
+    }
+
+    @Test
+    void cashierIsCashierOfTheSaleTheyStartedAndOfNoOther() {
+        authenticated("cashier", "ROLE_CASHIER");
+        Sale ownSale = Sale.builder().id(new SaleId("7K3QWD")).cashierId(new UserId("cashier")).build();
+        Sale saleOfAnotherCashier = Sale.builder().id(new SaleId("B9XM2P")).cashierId(new UserId("another")).build();
+
+        assertThatCode(() -> adapter.assertThatUserIsCashierOfSale(ownSale)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> adapter.assertThatUserIsCashierOfSale(saleOfAnotherCashier))
+                .isInstanceOfSatisfying(SaleBelongsToAnotherCashierError.class,
                         error -> assertThat(error.isUserAuthenticated()).isTrue());
     }
 

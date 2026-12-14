@@ -17,4 +17,13 @@ public interface ProcessSaleInputPort {
      */
     void cashierStartsNewSale();
 
+    /**
+     * Extension *b: Cashier requests the recovery of a sale, and the System reconstructs
+     * its prior state from what is stored. Reloading the page of a sale is the smallest
+     * case of it.
+     *
+     * @param saleId the id of the sale, as it was typed or carried by a link
+     */
+    void cashierRequestsRecovery(String saleId);
+
 }

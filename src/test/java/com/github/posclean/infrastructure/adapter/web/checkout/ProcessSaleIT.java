@@ -13,6 +13,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.web.bind.annotation.GetMapping;
 
@@ -85,13 +86,13 @@ class ProcessSaleIT extends AbstractPostgresIT {
                 .andExpect(content().string(not(containsString("<form"))))
                 .andReturn().getResponse().getContentAsString();
 
-        Matcher matcher = SALE_ID.matcher(startedSale);
-        assertThat(matcher.find()).as("a sale id in: %s", startedSale).isTrue();
-        String saleId = matcher.group(1);
+        String saleId = saleIdIn(startedSale);
 
+        // the sale is listed as a link to itself
         mockMvc.perform(get("/checkout").with(cashier("cashier-starting")))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("Sale <span>" + saleId + "</span>")));
+                .andExpect(content().string(containsString(
+                        "<a href=\"/sales/" + saleId + "\">Sale <span>" + saleId + "</span></a>")));
 
         // a sale is listed for its own cashier only
         mockMvc.perform(get("/checkout").with(cashier("cashier-visiting-later")))
@@ -115,6 +116,56 @@ class ProcessSaleIT extends AbstractPostgresIT {
                 .andExpect(content().string(containsString("You have not started a sale yet.")));
     }
 
+    // cashierRequestsRecovery
+
+    @Test
+    void startingSalePushesItsUrlAtWhichTheSaleIsRecoveredAsPage() throws Exception {
+        MvcResult started = mockMvc.perform(post("/sales").with(cashier("cashier-recovering")).with(csrf()))
+                .andExpect(status().isOk())
+                .andReturn();
+        String saleId = saleIdIn(started.getResponse().getContentAsString());
+
+        // what htmx puts in the address bar, so what a reload requests
+        assertThat(started.getResponse().getHeader("HX-Push-Url")).isEqualTo("/sales/" + saleId);
+
+        mockMvc.perform(get("/sales/" + saleId).with(cashier("cashier-recovering")))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
+                // a page of its own, with the element later outcomes are swapped into
+                .andExpect(content().string(containsString("<html")))
+                .andExpect(content().string(containsString("id=\"register\"")))
+                .andExpect(content().string(containsString("Sale <span>" + saleId + "</span>")))
+                .andExpect(content().string(containsString("No items yet.")))
+                // no interaction acts on a sale yet: it shows no control
+                .andExpect(content().string(not(containsString("<form"))));
+    }
+
+    @Test
+    void saleOfAnotherCashierIsRefusedAndNotShown() throws Exception {
+        String startedSale = mockMvc.perform(post("/sales").with(cashier("cashier-owning")).with(csrf()))
+                .andReturn().getResponse().getContentAsString();
+        String saleId = saleIdIn(startedSale);
+
+        mockMvc.perform(get("/sales/" + saleId).with(cashier("cashier-intruding")))
+                .andExpect(status().isForbidden())
+                .andExpect(content().string(containsString("was started by another cashier")))
+                .andExpect(content().string(not(containsString("No items yet."))));
+    }
+
+    @Test
+    void saleWhichDoesNotExistIsNotFound() throws Exception {
+        mockMvc.perform(get("/sales/NOSALE").with(cashier("cashier-mistyping")))
+                .andExpect(status().isNotFound())
+                .andExpect(content().string(containsString("There is no sale <strong>NOSALE</strong>.")));
+    }
+
+    @Test
+    void managerCannotRecoverSale() throws Exception {
+        mockMvc.perform(get("/sales/NOSALE").with(manager()))
+                .andExpect(status().isForbidden())
+                .andExpect(content().string(containsString("The checkout is for cashiers")));
+    }
+
     // the presenter renders the options it is handed, and no other control
 
     @Test
@@ -123,7 +174,15 @@ class ProcessSaleIT extends AbstractPostgresIT {
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("Sale <span>PRB424</span>")))
                 .andExpect(content().string(not(containsString("<form"))))
-                .andExpect(content().string(not(containsString("hx-"))));
+                .andExpect(content().string(not(containsString("hx-"))))
+                // the sale is listed, but not as a link
+                .andExpect(content().string(not(containsString("href=\"/sales"))));
+    }
+
+    private static String saleIdIn(String html) {
+        Matcher matcher = SALE_ID.matcher(html);
+        assertThat(matcher.find()).as("a sale id in: %s", html).isTrue();
+        return matcher.group(1);
     }
 
     private static RequestPostProcessor cashier(String username) {

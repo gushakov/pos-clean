@@ -21,8 +21,6 @@ exists only once an interaction must persist or present it.
   it). No status, no lines, no version yet. Equal by id.
 - `SaleId` — a non-blank `String value`, short because a human types it back. The
   model does not know how ids are minted: alphabet and length belong to the ids adapter.
-- `SaleOption` — enum of what an actor may do next at the checkout, one constant per
-  interaction of Process Sale: `START_NEW_SALE` so far.
 - `UserId` (`core.model.user`) — non-blank `String value`; for the in-memory users, the
   user name.
 - `DomainValidation` / `InvalidDomainObjectError` (`core.model`) — the checks of the
@@ -39,10 +37,19 @@ and `@Builder` on the validating constructor for an entity.
 - `checkout` — `ProcessSaleUseCase`, Larman's UC1. Actor of every interaction so far:
   Cashier.
   - `cashierVisitsCheckout` (the precondition of UC1): loads the sales the Cashier has
-    started and presents the checkout with the options `{START_NEW_SALE}`.
+    started and presents the checkout with the options `{START_NEW_SALE}`, plus
+    `REQUEST_RECOVERY` when there is at least one sale.
   - `cashierStartsNewSale` (step 2): mints a sale id, builds the sale, saves it in
     one transaction block, presents it with an empty set of options.
-  - Outcome shared by both: `presentErrorIfUserIsNotCashier`.
+  - `cashierRequestsRecovery(saleId)` (extension `*b`): loads the sale by its id,
+    asserts that the Cashier started it, presents it with an empty set of options.
+    Outcomes of its own: `presentErrorIfSaleIsNotFound` (also for a string which is no
+    id) and `presentErrorIfSaleBelongsToAnotherCashier`, which is handed the id and not
+    the sale.
+  - Outcome shared by all: `presentErrorIfUserIsNotCashier`.
+  - `ProcessSaleOption` — enum of what an actor may do next at the checkout, one
+    constant per interaction reached through a control: `START_NEW_SALE`,
+    `REQUEST_RECOVERY`. It lives in the use case package, next to the presenter port.
 
 ## Infrastructure adapters
 
@@ -69,6 +76,7 @@ The database is PostgreSQL; its schema is owned by Flyway.
   `sale (id varchar(20) primary key, cashier_id varchar(100) not null)`, indexed on
   `cashier_id`.
 - **Gateway** — `PersistenceGatewayOutputPort`: `saveNewSale(Sale)`,
+  `findSale(SaleId)` (an `Optional`: a missing sale is an answer, not a fault),
   `findSalesOfCashier(UserId)` (in the order of the ids). The adapter holds the Spring Data
   JDBC repository, `JdbcAggregateOperations` and the MapStruct `DbMapper`
   (`componentModel = spring`), and wraps `DataAccessException` (on reads also
@@ -107,7 +115,9 @@ in the use case, through `SecurityOperationsOutputPort`:
 - primitives implemented by the adapter: `userUniqueId()`, `hasRole(String)`; both raise
   `AuthenticationRequiredError` without an authenticated user;
 - assertions written as default methods: `assertThatUserIsCashier()`, which raises
-  `InsufficientPrivilegesError`.
+  `InsufficientPrivilegesError`, and `assertThatUserIsCashierOfSale(Sale)`, called after
+  the load, which raises `SaleBelongsToAnotherCashierError`. Each is caught at the
+  assertion and presented as a named outcome.
 
 Recipe — the actor checkpoint, first statement of an interaction:
 
@@ -120,7 +130,9 @@ try {
 }
 ```
 
-The refusal is rendered as `checkout/not-cashier` with status 403.
+The refusal is rendered as `checkout/not-cashier` with status 403. A sale of another
+Cashier is `checkout/sale-of-another-cashier` with 403, a sale which is not found
+`checkout/sale-not-found` with 404.
 
 ## Presentation infrastructure
 
@@ -181,8 +193,9 @@ with one `render(...)`, add the template under `templates/<summarygoal>/`.
 
 Options to controls:
 
-- A `present*` method which leaves the actor at the checkout takes a `Set<SaleOption>`.
-  The presenter puts the names of its constants in the model as `options`.
+- A `present*` method which leaves the actor at the checkout takes a
+  `Set<ProcessSaleOption>`. The presenter puts the names of its constants in the model as
+  `options`.
 - A template shows the control of an option under
   `th:if="${options.contains('START_NEW_SALE')}"`, and shows no control otherwise.
   `ProcessSaleIT` renders the checkout with an empty set and asserts that the page has
@@ -190,8 +203,18 @@ Options to controls:
 - A control is a `<form th:action=... method="post">` (which gives it the CSRF token)
   carrying `th:attr="hx-post=@{...}"`, `hx-target` and `hx-swap`. URLs are written in
   templates and controller mappings only.
-- `checkout/checkout` is the page; the outcome of an interaction started from it is a
-  fragment (`checkout/sale :: sale`) swapped into `#register`.
+- **Page or fragment.** An outcome reached by navigation (a link, a reload, a typed
+  address) is a page: `checkout/checkout`, `checkout/sale-page`, the three refusals. The
+  outcome of a control of a page which is already there is a fragment
+  (`checkout/sale :: sale`) swapped into `#register`. The presenter method decides
+  which; no request header is read. `checkout/sale-page` includes the same fragment.
+- `checkout/layout` holds the `head` and `header` fragments the pages share.
+- **A sale has a URL**, `/sales/{saleId}`. The checkout lists each sale as a plain link
+  to it under `REQUEST_RECOVERY`. `presentSuccessfulStartOfNewSale` adds the response
+  header `HX-Push-Url` with that URL, built from the controller mapping with
+  `MvcUriComponentsBuilder.fromMethodName`.
+- htmx 4 keeps no snapshot of a page: on back and forward it requests the URL again, so
+  every URL it is told to push must answer a `GET` with a page.
 - htmx 4: an attribute is inherited by child elements only when written with
   `:inherited`, and every response except 204 and 304 is swapped, error statuses
   included.
@@ -224,6 +247,9 @@ Static assets come from WebJars, referenced without a version through `th:href` 
   inline, so a test sees what follows the block. Every interaction which writes has a
   test with a fault inside the block and asserts that only `presentError` is called.
   A refused actor is stubbed with `doThrow(...).when(securityOps).assertThatUserIsCashier()`.
+  A mocked security port does not run its default methods: the assertions themselves
+  are tested through the adapter, in `SpringSecurityAdapterTest`, and a use case test
+  verifies that the assertion was called before the presentation.
 - **Rows left by integration tests** — the container is shared by the whole run.
   `PostgresPersistenceAdapterIT` is `@Transactional` and rolls back. The tests which
   must commit (`SpringTransactionAdapterIT`, `ProcessSaleIT`) each use a cashier name of
@@ -275,8 +301,8 @@ Notes:
 
 ## Non-obvious conventions
 
-- **An option exists once its interaction does.** `SaleOption` gains a constant in the
-  change which adds the interaction, never before; an outcome whose next steps are not
+- **An option exists once its interaction does.** `ProcessSaleOption` gains a constant in
+  the change which adds the interaction, never before; an outcome whose next steps are not
   written yet carries an empty set.
 - **The transaction port has what a use case has needed**: one method,
   `doInTransaction(Runnable)`. A result-returning or lock-aware block is added by the

@@ -206,13 +206,16 @@ the demo; the sorting is meant to become a traceability table.
 say when an extension is available. One pure function, state of the sale → set of next
 options, serves twice: the presenter renders it as controls, and each interaction checks
 its own option against it as a guard. Larman names the modes himself ("item entry
-mode", "Manager-authorized mode"). This lifecycle is expected to be the first behaviour
-to crystallize on a model. Agreed on 2026-12-14:
+mode", "Manager-authorized mode"). Agreed on 2026-12-14:
 
-- *An enum in the model, one constant per interaction* (`SaleOption`). It reaches the
-  presenter, so it is a model type. An enum is enough: an option is a kind of step, and
-  what a control needs beyond the kind comes from the presented data (a line, a
-  candidate) or from the actor.
+- *An enum in the use case package, one constant per interaction*
+  (`ProcessSaleOption`); see §Why the options belong to the use case. An enum is
+  enough: an option is a kind of step, and what a control needs beyond the kind comes
+  from the presented data (a line, a candidate) or from the actor.
+- *The function lives with the use case and composes what the model says.* The state
+  of a sale and what it accepts are predicates and transitions on `Sale`; the function
+  combines them with the actor, the grant and the Cashier's other sales. The lifecycle
+  is what is expected to crystallize on the model, not the set of options.
 - *A function of stored state, never of the transient outcome.* The next request brings
   only the sale ID, and the guard recomputes from what it loads. An outcome which must
   change what is offered next must first change stored state; 5a-1a is the test case
@@ -266,6 +269,90 @@ limit, cancel, suspend and resume, recovery, tax-exempt; (3) Manager override: 3
 4a, manual price; (4) credit and 7e; (5) discounts, coupons, account credit, receipts,
 Find Product Help.
 
+## Why the options belong to the use case
+
+`SaleOption` was first written in `core.model.sale`, on the argument "it reaches the
+presenter, so it is a model type". Moved on 2026-12-14 to `core.usecase.checkout` as
+`ProcessSaleOption`.
+
+The argument applied the reach rule one package too far. The rule separates a
+port-owned boundary object in `core.port` from a model, because a driving adapter may
+not enter `core.port`. It says nothing against `core.usecase`: the presenter already
+depends on that package for its own port, so a type next to the presenter port passes
+the disjoint-doors rule.
+
+Which step may come next is an application rule (Martin's use case layer), not an
+enterprise one:
+
+- the enum is defined as one constant per interaction, so it mirrors the input port and
+  changes when the use case specification does;
+- another use case over the same sales (*Handle Returns*, a back office) would offer
+  other steps for the same states;
+- the set depends on who is asking and on more than one aggregate: `START_NEW_SALE` is
+  offered when there is no sale, `REQUEST_RECOVERY` depends on a list. A
+  `sale.options()` would be the `Delivery` mistake of the methodology's critique, the
+  answer to a scenario's question stored as a property of the aggregate.
+
+The line which must hold: the move does not take the lifecycle with it. What state a
+sale is in and what it accepts stay on `Sale`; without that the use case becomes a
+state machine over a data bag, which is the "transaction script" reading the assessment
+worries about. Each use case gets its own vocabulary of options; what two use cases
+share is the model's predicate.
+
+## Why a sale has a URL of its own
+
+Decided on 2026-12-14, ahead of item entry.
+
+- The sale ID is in the URL of every control, so the sale is a resource already; one
+  which takes a `POST` on its lines and cannot be fetched is a hole in the hypermedia.
+- Once a sale holds lines, a reload which drops the Cashier on a landing page with no
+  way back to the sale is not tolerable.
+- The read is the prologue every later interaction needs: load by ID, ownership,
+  not found, present with options. Written alone first, its branches are tested with
+  nothing else in the way.
+
+**It is Larman's recovery.** The read interaction is `cashierRequestsRecovery`
+(extension `*b`: "System reconstructs prior state"), not an invented "view sale". A
+reload is the smallest system failure, and the entry of the landing list is its
+control. The risk accepted: it is written before the one-sale-per-cashier thread is
+decided, so today every sale of the Cashier is recoverable.
+
+**The pushed URL, not a redirect.** Starting a sale answers with the fragment and the
+header `HX-Push-Url`. A redirect to the page of the sale would chain two interactions
+for one step of the actor, and the second would compute the options of the first.
+
+**Not found and not yours are two outcomes.** A sale started by another Cashier is
+refused by name, and the presenter is handed its id only. Telling the two apart
+discloses that the id exists; for a point of sale that is help for the Manager, not a
+leak. A string which is no id is presented as not found: it names no sale.
+
+## Agreed for item entry
+
+Design session of 2026-12-14, for `cashierEntersItem` (steps 3–4, 3a, 3b). Not written
+yet.
+
+- **Description and price come from a port of their own, with an in-memory stub
+  adapter.** The POS never writes a product, so it is no aggregate of this context and
+  not the gateway's; a different contract is a new port. A table was rejected: the
+  price is stored on the line when obtained, so nothing joins to a product row, and a
+  `product` table would invite a foreign key which that rule forbids.
+- **What the catalog returns is a boundary object.** What reaches the presenter is the
+  sale line, so the catalog's answer stops at the use case and belongs to the port's
+  package. It graduates into the model when *Find Product Help* presents candidates.
+  Larman's `ProductDescription` does not survive as he has it.
+- **No price-rule policy yet.** The line price is the catalog price until a first rule
+  exists.
+- **A version on the sale, and one `saveSale`.** Spring Data JDBC rewrites every line
+  on an update, so two overlapping entries of the same Cashier (a scanner) would lose
+  a line without a detector. The loser goes to `presentError`. This replaces the
+  explicit insert; a new sale with a taken id still fails on the primary key.
+- **The function state → options and the guard wait for `cashierEndsItemEntry`.**
+  After item entry every sale still offers the same option, so a guard would be a
+  branch no test can reach.
+- One line per entry, no merging of the same item. `Money` without a currency. Line
+  total and sale total are methods on the model. A malformed input (blank item id,
+  quantity which is no positive integer) is an outcome of its own, apart from 3a.
+
 ## Why a refused actor is a named outcome
 
 `security.md` lets a failed assertion travel to the outermost `catch`, where the
@@ -303,12 +390,15 @@ Taken after two interactions, neither with domain logic: no load-guard-mutate, n
 contested write, no external call. It says what the exercise promises, not yet what it
 delivers.
 
-**Where the methodology decided for us.** Three structural questions were settled by a
-rule and its stated reason, with no debate: `SaleOption` is a model because it reaches
-the presenter; a refused actor is a named outcome because the presenter may not take a
-port's type; the transaction port has one method because nothing needed more. One
-question had to be chosen: `security.md` (the presenter reads the error's flag) and the
-disjoint-doors rule pull apart (see §Why a refused actor is a named outcome).
+**Where the methodology decided for us.** Two structural questions were settled by a
+rule and its stated reason, with no debate: a refused actor is a named outcome because
+the presenter may not take a port's type; the transaction port has one method because
+nothing needed more. One question had to be chosen: `security.md` (the presenter reads
+the error's flag) and the disjoint-doors rule pull apart (see §Why a refused actor is a
+named outcome). A third was first counted here and was a rule misapplied: the option
+enum was put in the model "because it reaches the presenter" (see §Why the options
+belong to the use case). A rule cited without its scope settles a question wrongly and
+just as quietly.
 
 **What makes UC1 a good exercise.**
 
@@ -355,13 +445,16 @@ result to write about.
   becomes "my sale in progress, at most one" (recovery, `*b`) plus the suspended sales
   (resume, 1a). To decide with the lifecycle slice; it also decides what "list of
   sales" means, which Larman does not have.
-- **A started sale is a dead end.** `cashierStartsNewSale` presents the sale with an
-  empty set of options, since no interaction acts on a sale yet; the Cashier gets back
-  by reloading the page. Item entry removes it.
-- **Reloading the page and the URL of a sale.** The outcome of an interaction is swapped
-  into the checkout page and the URL does not change, so a reload shows the landing
-  page again. Whether a sale gets a URL of its own (a read interaction, which is what
-  recovery and resume amount to) is open.
+- **A sale is a dead end.** A started or recovered sale is presented with an empty set
+  of options, since no interaction acts on a sale yet, and its page has no control
+  which leads back to the landing page: the Cashier uses the browser. Item entry gives
+  the sale its first option. Whether leaving a sale for the landing page is an option
+  (a constant for `cashierVisitsCheckout`) belongs with the one-sale-per-cashier
+  thread.
+- **A named refusal reached from a control.** Not found and "started by another
+  cashier" are pages, which is right for navigation. Item entry will reach the same
+  outcomes from an htmx request, where a page lands inside `#register`. Same question
+  as "Errors under htmx" below.
 - **Manager override (`*a`).** A single-use grant given at the Cashier's register is
   proposed in §Cut of UC1 into interactions, and Larman's variation `*a` (an
   authorization code typed on the keyboard) supports it. Open: the name
@@ -386,7 +479,9 @@ result to write about.
 - **The htmx swap is not confirmed in a browser.** The checkout page was seen in a
   browser with the sales started from it (2026-12-14), so the control posts and the
   sale is saved. That the started sale replaces the content of `#register` in place is
-  covered only by the HTML the integration tests read.
+  covered only by the HTML the integration tests read. The same holds for the pushed
+  URL: the tests read the `HX-Push-Url` header, nobody has yet watched the address bar
+  change, a reload show the sale, or the back button return to the landing page.
 - **External systems.** Accounting, Inventory, tax calculator and Payment Authorization
   Service are driven ports; whether they get stub adapters only is undecided.
 
