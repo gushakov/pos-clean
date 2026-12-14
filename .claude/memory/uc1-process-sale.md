@@ -6,9 +6,7 @@ step and extension labels so design discussions can cite them, with the wording
 shortened:
 https://www.craiglarman.com/wiki/downloads/applying_uml/larman-ch6-applying-evolutionary-use-cases.pdf
 
-Extracted from the PDF text on 2026-12-14; the main scenario and extensions (pp. 68–71)
-were read in full. Special Requirements, Technology and Data Variations, Frequency and
-Open Issues (p. 72) are not indexed here.
+Extracted from the PDF text on 2026-12-14; the use case was read in full (pp. 68–72).
 
 ## Header
 
@@ -150,3 +148,39 @@ Open Issues (p. 72) are not indexed here.
   presents it.
 - `9c` Printer out of paper: System signals the fault if it can detect it; Cashier
   replaces paper and requests another receipt.
+
+## Special requirements (p. 72)
+
+- Touch screen UI on a large flat panel monitor; text visible from 1 metre.
+- Credit authorization response within 30 seconds, 90% of the time.
+- "Somehow", robust recovery when access to remote services (the inventory system is
+  the example given) is failing.
+- Language internationalization of the displayed text.
+- Pluggable business rules, insertable at steps 3 and 7.
+- The list ends with "…".
+
+## Technology and data variations (p. 72)
+
+The labels of this list are Larman's own: the **step** a variation applies to, plus a
+running letter. They collide with extension labels without meaning them (variation `7a`
+is about credit, which is extension `7b`). Cite them as "variation 7a".
+
+| Variation | Text | Bears on |
+|---|---|---|
+| `*a` | Manager override entered by swiping an override card through a card reader, or by entering an authorization code on the keyboard | extension `*a` |
+| `3a` | Item identifier entered by bar code laser scanner (if a bar code is present) or keyboard | step 3, extension `3a`-`2a` |
+| `3b` | Item identifier may be any UPC, EAN, JAN or SKU coding scheme | step 3 |
+| `7a` | Credit account information entered by card reader or keyboard | extension `7b`, step 1 |
+| `7b` | Credit payment signature captured on the paper receipt; digital signature capture predicted to be wanted "within two years" | extension `7b`, steps 7–9 |
+
+## Frequency of occurrence (p. 72)
+
+Could be nearly continuous.
+
+## Open issues (p. 72)
+
+- What are the tax law variations?
+- Explore the remote service recovery issue.
+- What customization is needed for different businesses?
+- Must a cashier take their cash drawer when they log out?
+- Can the customer directly use the card reader, or does the cashier have to do it?

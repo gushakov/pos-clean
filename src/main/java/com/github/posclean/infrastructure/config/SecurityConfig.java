@@ -1,0 +1,53 @@
+package com.github.posclean.infrastructure.config;
+
+import com.github.posclean.core.port.security.SecurityOperationsOutputPort;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.config.Customizer;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.core.userdetails.User;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.provisioning.InMemoryUserDetailsManager;
+import org.springframework.security.web.SecurityFilterChain;
+
+@Configuration
+public class SecurityConfig {
+
+    static final String ROLE_MANAGER = "MANAGER";
+
+    /**
+     * The welcome page and the static assets it needs are open to everyone; anything
+     * else requires an authenticated user, who is sent to the login form.
+     *
+     * <p>Only authentication is decided here. Which actor may perform an interaction is
+     * asserted by the use case.
+     */
+    @Bean
+    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+        http
+                .authorizeHttpRequests(requests -> requests
+                        .requestMatchers("/", "/webjars/**").permitAll()
+                        .anyRequest().authenticated())
+                .formLogin(Customizer.withDefaults());
+        return http.build();
+    }
+
+    /**
+     * The two actors of the demo, one user each. The passwords are those of a demo which
+     * keeps its users in memory, not secrets: each user's password is its name.
+     */
+    @Bean
+    public UserDetailsService userDetailsService() {
+        UserDetails cashier = User.withUsername("cashier")
+                .password("{noop}cashier")
+                .roles(SecurityOperationsOutputPort.ROLE_CASHIER)
+                .build();
+        UserDetails manager = User.withUsername("manager")
+                .password("{noop}manager")
+                .roles(ROLE_MANAGER)
+                .build();
+        return new InMemoryUserDetailsManager(cashier, manager);
+    }
+
+}

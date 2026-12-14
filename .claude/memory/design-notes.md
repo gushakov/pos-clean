@@ -20,8 +20,7 @@
 example most developers already know: Craig Larman's fully dressed *Process Sale* use
 case for the NextGen POS. The example was picked because it is widely read and because
 its extensions branch deeply — it gives actor-driven, interaction-based use cases
-something real to do. The project is at the setup stage: a generated Spring Boot
-skeleton, no domain code.
+something real to do.
 
 ## Why server-side presentation, HATEOAS and htmx
 
@@ -36,30 +35,455 @@ controls in an htmx/Thymeleaf fragment; the browser displays HTML and nothing mo
 htmx is what makes this practical without full page reloads while keeping the client
 free of application logic.
 
+## Why the presenter renders through Spring's view machinery
+
+Spring Web MVC's idiom is a controller returning a view name or a model, which hands
+control back up to the `DispatcherServlet`. The methodology needs the opposite: the
+controller's job ends with the call, and the presenter performs the terminal act.
+
+`petstore-clean` solved it by having the presenter build a Thymeleaf `WebContext` by
+hand and call the template engine on the raw response. That works for plain templates
+but steps outside Spring's Thymeleaf integration: no request context (so no CSRF token
+injected in forms, which matters here because Spring Security is on), a hard-coded
+locale, no way to send several fragments or htmx response headers, and a failing
+template propagates back into the use case as an exception.
+
+Here the presenter stays the one who renders, but it drives Spring's own `View`
+objects: `FragmentsRendering` (Spring 6.2+) is a `View`, so it can be resolved and
+rendered from anywhere, not only returned from a handler. The one-way flow is kept and
+nothing of the framework integration is lost.
+
+Presenters are singletons, unlike `petstore-clean`'s request-scoped ones: the only
+per-request state is the response, and Spring's injected proxies already scope it. Use
+cases remain prototypes.
+
+The "first rendering wins" guard and the "never throw back" rule make two methodology
+rules mechanical on the driven side: presentation is terminal, and no exception returns
+from presenter to use case.
+
+## Why the sale lives in the database and not in a session
+
+Decided in the design session of 2026-12-14. An interaction holds no conversational
+state: it loads the sale by its ID, acts, saves, presents. The HTTP session carries the
+authenticated user and nothing else.
+
+Three of Larman's extensions then stop being separate mechanisms: recovery after a
+failure (`*b`), suspending a sale (3-6c) and resuming it on another register (1a) are
+each a load by ID. A sale kept in a session would have needed one mechanism per
+extension.
+
+The sale ID is explicit in the URL of every control the presenter renders. The
+alternative, "the current sale of this cashier" resolved from the principal, would have
+made one-sale-per-cashier a structural assumption instead of a rule. With the ID in the
+URL the hypermedia is the back-channel: a raw token, relayed by the controller and
+checked again against the stored state.
+
+## Why the model is not written first
+
+Larman's book gives a complete domain model for this use case, in Java. It is
+deliberately not taken as the starting point. Use cases come first here; a model type is
+created when an interaction must persist or present it, and behaviour moves onto a model
+when a second interaction needs the same computation. Which of Larman's classes survive
+is something the project is meant to show, not assume.
+
+The actors are `Cashier` and `Manager` only. The Customer is a stakeholder who acts
+through the Cashier; there is no self-service checkout.
+
+## Persistence setup choices
+
+- **PostgreSQL in Docker, not an embedded database.** The schema is a design artifact
+  written by hand in Flyway migrations, and it is inspected as the project grows; a real
+  server makes that natural. The setup mirrors `game-clean`.
+- **Tests own their database.** A test which starts the application context gets a
+  PostgreSQL container from Testcontainers, never the compose database: the compose
+  volume keeps rows between runs and is shared with the running application, so a test
+  against it would not start from a known state.
+- **`*IT` naming and failsafe.** The tests which need the container run in `verify`, so
+  `mvn test` stays runnable without Docker.
+- **Host port 5433.** The compose database can run next to another local PostgreSQL
+  (the sibling demo's, for one) on 5432.
+- **Tables arrive with the interactions.** The setup stopped at a datasource and Flyway;
+  the first migration, the gateway port and its adapter came with the first interaction
+  which saves something, and a column is added when an interaction must store it.
+- **The id of a sale is a short random string, minted before the save.** The model is
+  always valid, so a sale has its id when it is built. The ids port mints a NanoID
+  (JNanoID) of six characters over an alphabet of 32, digits and capital letters without
+  0, O, 1 and I: it is read on a receipt and typed back by a human (extension 1a). A
+  database sequence was written first and replaced on 2026-12-14: the id then needs no
+  database, and the ids adapter no table.
+- **Random ids are unique only because the primary key says so.** About a billion ids
+  makes a repeat unlikely, not impossible. `saveNewSale` inserts explicitly, so a
+  repeated id fails on the key instead of overwriting the other sale, and reaches the
+  Cashier as an error; nothing retries with a fresh id.
+- **Explicit insert.** A repository's `save()` cannot tell a new aggregate with an
+  assigned id from an existing one. Updating a sale, and the `@Version` which would let
+  `save()` decide, are left to the interaction which first needs them.
+- **The ids carry no order.** The list of a Cashier's sales is sorted by id only to be
+  stable. "Most recent first" needs a start time on the sale, which no interaction has
+  required yet.
+
+## Cut of UC1 into interactions
+
+Agreed in the design session of 2026-12-14. The interactions written so far are listed
+in `project-context-extended.md` §Use case inventory; the rest of the table is the plan,
+and a name may still change when its interaction is written.
+
+**The framing.** Larman already has the interactions: he calls them *system operations*
+(`makeNewSale`, `enterItem(itemID, quantity)`, `endSale`, `makePayment(amount)` in his
+system sequence diagram). Checked on 2026-12-14: fig. 6.1 (p. 62) shows `makeNewSale()`
+and `enterItem(id, quantity)` on the diagram and `enterItem` as an operation with a
+contract; `endSale` and `makePayment` belong to ch. 10, which the linked PDF does not
+contain, and remain cited from memory. He then
+dissolves them into a controller class and a noun-derived object graph. Here they stay
+first-class: system operation → interaction, his controller → the input port, the
+postconditions of his operation contracts → the write set of the transaction block.
+
+**One input port** for everything UC1 labels (`ProcessSaleInputPort`, in the
+summary-goal package `checkout`), plus a separate one for *Find Product Help*, which
+Larman underlines as a use case of its own. UC1 is "Level: user goal", and a user goal
+is one use case class. A split by phase (item entry, payment, receipt) was rejected:
+Larman's step ranges cut across any such split (3-6a runs from item entry to asking for
+payment), so the cross-phase extensions would have no home, and the lifecycle would be
+encoded in class structure, where it would compete with the function which computes the
+next options. The cost, some 25 interactions and a presenter port of 40 or more
+methods, is the traceability the demo is for.
+
+**Names keep Larman's verb** wherever he gives one ("enters", "cancels", "suspends").
+
+| Interaction | Larman |
+|---|---|
+| `cashierVisitsCheckout` | the precondition: the screen before step 2 |
+| `cashierStartsNewSale` | 2 |
+| `cashierEntersItem(id, quantity)` | 3–4, 3a, 3a-2a, 3b |
+| `cashierEntersItemAtManualPrice` | 3c, 3a-2b |
+| `cashierOverridesItemPrice` | 4a |
+| `cashierRemovesItem` | 3-6a |
+| `cashierEntersTaxExemptStatus` | 2-4a |
+| `cashierEndsItemEntry` | 5, 5a (his `endSale`; the only call of the tax service) |
+| `cashierEntersTaxManually` | 5a-1a |
+| `cashierAppliesDiscount`, `cashierAppliesAccountCredit`, `cashierRecordsCoupon` | 5b, 5c, 7f |
+| `cashierEntersCashTendered` | 7a, then 8 and 9 |
+| `cashierEntersCreditAccount`, `cashierConfirmsCreditPayment` | 7b |
+| `cashierCancelsPayment` | 7e, 7b-3a |
+| `cashierCancelsSale`, `cashierSuspendsSale`, `cashierResumesSuspendedSale` | 3-6b (and 6a-1a), 3-6c, 1a |
+| `cashierRequestsRecovery` | `*b` |
+| `managerAuthorizesOverride` | `*a` |
+| `cashierRequestsGiftReceipt`, `cashierRequestsReceiptAgain` | 9b, 9c |
+| `cashierSearchesProducts` (Find Product Help) | 3a-2c |
+
+Steps 1, 6 and 10 are between actors and get no method. 7c and 7d stay stubs, as in
+Larman.
+
+`cashierVisitsCheckout` is the one interaction Larman does not list. Nothing in his
+text presents the screen on which step 2 is triggered, yet the three controls which
+belong there all carry UC1 labels (2, 1a, `*b`), so the screen is UC1's. `welcome` stays
+the anonymous landing page and only links to it. The alternative, a welcome page which
+decides by actor, would have put the sale gateway into the welcome use case as soon as
+recovery exists.
+
+One branch is added to Larman's text: an amount tendered below the total, in
+`cashierEntersCashTendered`. His 6a (the Customer has too little cash) is between
+actors; the System still receives an amount.
+
+**Where an extension goes.** Sorting each extension into one destination is the point of
+the demo; the sorting is meant to become a traceability table.
+
+- *The same interaction, nothing to add* — 3a-2a (typing the ID) is `cashierEntersItem`
+  again.
+- *A branch with its own presented outcome* — 3a, 1a-2a, 3-6a-2a, 7b-4a/5a/5b, 7f-1a,
+  5a-1a. "System signals error" in Larman is an outcome, never `presentError`.
+- *A new interaction* — whenever the actor initiates the step (the table).
+- *A policy or a pure domain service fed values* — price rules, discount rules, void
+  limit, coupon applicability, credit "down to 0", rebates (9a). 3c and 3a-2b collapse
+  into one interaction: a policy says whether the manual price needs an override.
+- *An adapter* — the restart of the tax service in 5a; only 5a-1a reaches the use case.
+- *The methodology itself* — `*b`: interactions hold no state, so every step is
+  recoverable already.
+- *Hypermedia* — Find Product Help presents candidates whose control is
+  `cashierEntersItem`; the actor's navigation composes the two use cases, no subcase.
+
+**Step ranges are the set of next options.** The labels "3-6a", "2-4a", "at any time"
+say when an extension is available. One pure function, state of the sale → set of next
+options, serves twice: the presenter renders it as controls, and each interaction checks
+its own option against it as a guard. Larman names the modes himself ("item entry
+mode", "Manager-authorized mode"). Agreed on 2026-12-14:
+
+- *An enum in the use case package, one constant per interaction*
+  (`ProcessSaleOption`); see §Why the options belong to the use case. An enum is
+  enough: an option is a kind of step, and what a control needs beyond the kind comes
+  from the presented data (a line, a candidate) or from the actor.
+- *The function lives with the use case and composes what the model says.* The state
+  of a sale and what it accepts are predicates and transitions on `Sale`; the function
+  combines them with the actor, the grant and the Cashier's other sales. The lifecycle
+  is what is expected to crystallize on the model, not the set of options.
+- *A function of stored state, never of the transient outcome.* The next request brings
+  only the sale ID, and the guard recomputes from what it loads. An outcome which must
+  change what is offered next must first change stored state; 5a-1a is the test case
+  (the failed tax calculation has to be recorded for the manual entry to be offered and
+  then accepted).
+- *Two tiers.* Availability is the step range: a function of state, shared by presenter
+  and guard. Admissibility depends on state and input, is a policy inside the
+  interaction and has its own presented outcome. Removing an item is offered throughout
+  3–6; exceeding the void limit is an outcome.
+- *The override grant stays out of the function's signature* until the Manager override
+  is designed: it probably changes admissibility only, though "Manager-authorized mode"
+  may argue for the set itself.
+- *Handed over explicitly.* Each `present*` which leaves the actor at the checkout takes
+  the set as a parameter, computed by the use case; the presenter never asks the sale.
+  A use case test asserts the set.
+- *A missing option is one shared outcome*, which presents the sale as it now is with
+  its current options, so a stale page heals itself.
+- *An option exists once its interaction does.* The function itself is written when a
+  second state exists; until then the use case states the set inline.
+- *URLs stay in the web adapter.* A template shows the control of an option under a
+  membership test on the set it was handed; an integration test renders the view with
+  an empty set and asserts that no control appears.
+
+**Manager override.** Larman's flow is: the Cashier attempts, the System refuses and
+suggests an override, the Cashier "gets the override and repeats" (3-6a-2a). Proposed:
+`managerAuthorizesOverride(code)` runs at the Cashier's register inside the Cashier's
+session, the Manager being a second principal verified through the security port. It
+persists a single-use grant, consumed in the transaction of the operation it authorizes;
+"Manager-authorized mode" is derived from an unconsumed grant. The guard shared by
+3-6a, 4a and 3a-2b is the one subcase candidate (a guarded prologue). Exceeding the void
+limit is an outcome with a next step, so a domain policy and not a security error.
+
+**Consequences of loading the sale in every interaction.**
+
+- A sale in progress belongs to its cashier, a suspended one to nobody until resumed:
+  an authorization rule checked after the load.
+- What came from outside is stored when obtained (the price given by the price rules,
+  the tax returned at step 5); totals are recomputed from stored facts.
+- The override grant, a pending credit payment and the mode are persisted too.
+- Two writes are contested and need a detector: two registers resuming the same
+  suspended sale, and the consumption of the grant.
+- A sale left in progress by a closed browser is the `*b` case: after login the
+  "recover sale" control is offered only if one exists.
+- The sale ID is typed by a human (suspend receipt, 1a): short, not a UUID.
+- No `Register` type: "any register" is any browser.
+
+**Order.** (1) main scenario with cash, 3a and 3b, stub tax, accounting and
+inventory, step 8 as an event published in the block (5a waits for a tax calculator
+which can fail); (2) lifecycle: remove under the
+limit, cancel, suspend and resume, recovery, tax-exempt; (3) Manager override: 3-6a-2a,
+4a, manual price; (4) credit and 7e; (5) discounts, coupons, account credit, receipts,
+Find Product Help.
+
+## Why the options belong to the use case
+
+`SaleOption` was first written in `core.model.sale`, on the argument "it reaches the
+presenter, so it is a model type". Moved on 2026-12-14 to `core.usecase.checkout` as
+`ProcessSaleOption`.
+
+The argument applied the reach rule one package too far. The rule separates a
+port-owned boundary object in `core.port` from a model, because a driving adapter may
+not enter `core.port`. It says nothing against `core.usecase`: the presenter already
+depends on that package for its own port, so a type next to the presenter port passes
+the disjoint-doors rule.
+
+Which step may come next is an application rule (Martin's use case layer), not an
+enterprise one:
+
+- the enum is defined as one constant per interaction, so it mirrors the input port and
+  changes when the use case specification does;
+- another use case over the same sales (*Handle Returns*, a back office) would offer
+  other steps for the same states;
+- the set depends on who is asking and on more than one aggregate: `START_NEW_SALE` is
+  offered when there is no sale, `REQUEST_RECOVERY` depends on a list. A
+  `sale.options()` would be the `Delivery` mistake of the methodology's critique, the
+  answer to a scenario's question stored as a property of the aggregate.
+
+The line which must hold: the move does not take the lifecycle with it. What state a
+sale is in and what it accepts stay on `Sale`; without that the use case becomes a
+state machine over a data bag, which is the "transaction script" reading the assessment
+worries about. Each use case gets its own vocabulary of options; what two use cases
+share is the model's predicate.
+
+## Why a sale has a URL of its own
+
+Decided on 2026-12-14, ahead of item entry.
+
+- The sale ID is in the URL of every control, so the sale is a resource already; one
+  which takes a `POST` on its lines and cannot be fetched is a hole in the hypermedia.
+- Once a sale holds lines, a reload which drops the Cashier on a landing page with no
+  way back to the sale is not tolerable.
+- The read is the prologue every later interaction needs: load by ID, ownership,
+  not found, present with options. Written alone first, its branches are tested with
+  nothing else in the way.
+
+**It is Larman's recovery.** The read interaction is `cashierRequestsRecovery`
+(extension `*b`: "System reconstructs prior state"), not an invented "view sale". A
+reload is the smallest system failure, and the entry of the landing list is its
+control. The risk accepted: it is written before the one-sale-per-cashier thread is
+decided, so today every sale of the Cashier is recoverable.
+
+**The pushed URL, not a redirect.** Starting a sale answers with the fragment and the
+header `HX-Push-Url`. A redirect to the page of the sale would chain two interactions
+for one step of the actor, and the second would compute the options of the first.
+
+**Not found and not yours are two outcomes.** A sale started by another Cashier is
+refused by name, and the presenter is handed its id only. Telling the two apart
+discloses that the id exists; for a point of sale that is help for the Manager, not a
+leak. A string which is no id is presented as not found: it names no sale.
+
+## Agreed for item entry
+
+Design session of 2026-12-14, for `cashierEntersItem` (steps 3–4, 3a, 3b). Not written
+yet.
+
+- **Description and price come from a port of their own, with an in-memory stub
+  adapter.** The POS never writes a product, so it is no aggregate of this context and
+  not the gateway's; a different contract is a new port. A table was rejected: the
+  price is stored on the line when obtained, so nothing joins to a product row, and a
+  `product` table would invite a foreign key which that rule forbids.
+- **What the catalog returns is a boundary object.** What reaches the presenter is the
+  sale line, so the catalog's answer stops at the use case and belongs to the port's
+  package. It graduates into the model when *Find Product Help* presents candidates.
+  Larman's `ProductDescription` does not survive as he has it.
+- **No price-rule policy yet.** The line price is the catalog price until a first rule
+  exists.
+- **A version on the sale, and one `saveSale`.** Spring Data JDBC rewrites every line
+  on an update, so two overlapping entries of the same Cashier (a scanner) would lose
+  a line without a detector. The loser goes to `presentError`. This replaces the
+  explicit insert; a new sale with a taken id still fails on the primary key.
+- **The function state → options and the guard wait for `cashierEndsItemEntry`.**
+  After item entry every sale still offers the same option, so a guard would be a
+  branch no test can reach.
+- One line per entry, no merging of the same item. `Money` without a currency. Line
+  total and sale total are methods on the model. A malformed input (blank item id,
+  quantity which is no positive integer) is an outcome of its own, apart from 3a.
+
+## Why a refused actor is a named outcome
+
+`security.md` lets a failed assertion travel to the outermost `catch`, where the
+presenter reads the error's `userAuthenticated` flag to choose a rendering. Here the
+interaction catches `InsufficientPrivilegesError` at the assertion and calls
+`presentErrorIfUserIsNotCashier`. Two reasons: in this project `presentError` means an
+unforeseen fault and answers 500, while a Manager who opens the checkout is an
+anticipated outcome with its own page; and the presenter then needs no type of
+`core.port.security`, so the web adapter keeps entering the core through use cases and
+models only. A missing authentication still travels to the catch-all: the filter chain
+makes it unreachable over HTTP.
+
+The filter chain decides authentication only. Restricting `/checkout` to the Cashier
+role there would make the use case's refusal unreachable and untestable from the web.
+
+## Why UI strings are hard-coded
+
+Larman's special requirements ask for internationalized text. The demo uses English
+strings in the templates (decided 2026-12-14): message keys would add a file to follow
+for every control without showing anything about the methodology.
+
 ## Methodology assessment
 
-Nothing to assess yet — no use case code exists. Template `clean-ddd-core-only` was
-chosen as the closest fit (no ZK, no BPMN), with `security.md` added for
-the `Cashier` / `Manager` roles. No methodology module covers htmx/Thymeleaf
-presentation; this project is where those conventions get worked out.
+Template `clean-ddd-core-only` was chosen as the closest fit (no ZK, no BPMN), with
+`security.md` added for the `Cashier` / `Manager` roles. No methodology module covers
+htmx/Thymeleaf presentation; this project is where those conventions get worked out.
+
+First observations from `ProcessSaleUseCase`: the four-step shape of an interaction
+which writes fits `cashierStartsNewSale` without adjustment, and the transaction port
+needed one method (`doInTransaction(Runnable)`), no flag and no result.
+
+### Is UC1 a good exercise for Clean DDD? (assessment of 2026-12-14)
+
+Taken after two interactions, neither with domain logic: no load-guard-mutate, no
+contested write, no external call. It says what the exercise promises, not yet what it
+delivers.
+
+**Where the methodology decided for us.** Two structural questions were settled by a
+rule and its stated reason, with no debate: a refused actor is a named outcome because
+the presenter may not take a port's type; the transaction port has one method because
+nothing needed more. One question had to be chosen: `security.md` (the presenter reads
+the error's flag) and the disjoint-doors rule pull apart (see §Why a refused actor is a
+named outcome). A third was first counted here and was a rule misapplied: the option
+enum was put in the model "because it reaches the presenter" (see §Why the options
+belong to the use case). A rule cited without its scope settles a question wrongly and
+just as quietly.
+
+**What makes UC1 a good exercise.**
+
+- *A built-in comparison.* Larman publishes his own design for the same text and goes
+  the opposite way: system operations dissolve into a controller and a noun-derived
+  object graph. A reader can check this project against his.
+- *The extensions force the sorting.* They are dense and of different kinds, and the
+  step-range labels ("3-6a", "at any time") are an availability function which Larman
+  wrote down without modelling. The set of next options falls out of his text.
+- *It finds holes in the specification.* Four before any domain logic: the screen
+  before step 2, an amount tendered below the total, the list of sales, and the
+  one-sale-per-register rule which suspend (3-6c) implies and nothing states.
+- *The hard cases exist.* Credit authorization (an external answer decides the write)
+  and the Manager override (two actors, one session) will test the doctrine instead of
+  illustrating it.
+
+**Where it is weak.**
+
+- *Aggregate emergence gets little exercise.* UC1 is one actor, one aggregate and a
+  mostly linear conversation. Expected result: `Sale`, its lines, a payment and a
+  product description survive much as Larman has them, while `Register`, `Store` and
+  the controller disappear. Real, but modest. Emergence needs a second use case pulling
+  on the same data; *Handle Returns*, which Larman names, is the obvious candidate.
+- *One class of some 25 interactions is a presentation risk.* It follows the doctrine,
+  but a sceptical reader sees a very long class and concludes "transaction script".
+  The demo has to make visible what keeps it from being one: the function which
+  computes the options, and the policies on the model.
+- *Two theses compete.* UC1 serves the hypermedia thesis (modes, step ranges) at least
+  as well as it serves Clean DDD, and a point of sale in a browser turns the device
+  steps (cash drawer, printer, card reader) into stubs.
+
+**When to judge.** After credit payment and the Manager override are written. If the
+four-step shape of a writing interaction and the single-use grant come out clean
+there, the demo is convincing; if they need exceptions, that is the more interesting
+result to write about.
 
 ## Open threads
 
-- **Scope of UC1.** Which extensions the demo implements, and in which order. Larman
-  himself leaves 7c (check) and 7d (debit) as stubs.
-- **Cutting UC1 into interactions.** UC1 is one user-goal use case spanning many
-  Cashier–System exchanges; how it maps to interaction methods is the subject of the
-  design session.
-- **Manager override (`*a`).** How "System enters Manager-authorized mode" on a
-  Cashier's register maps onto two Spring Security users, and whether override logic
-  shared across extensions (3a-2b, 3-6a, 4a) calls for `subcases.md`.
-- **Persistence.** Not decided. UC1's success guarantee requires the sale to be saved,
-  and `*b` requires state recoverable from any step.
+- **Scope of UC1.** Which extensions the demo implements. Larman himself leaves 7c
+  (check) and 7d (debit) as stubs.
+- **One sale in progress per cashier.** Nothing restricts yet when a Cashier may start a
+  sale, so one Cashier can hold several. Larman's suspend (3-6c) only makes sense if a
+  checkout holds one sale at a time: with the rule, the list of the landing page
+  becomes "my sale in progress, at most one" (recovery, `*b`) plus the suspended sales
+  (resume, 1a). To decide with the lifecycle slice; it also decides what "list of
+  sales" means, which Larman does not have.
+- **A sale is a dead end.** A started or recovered sale is presented with an empty set
+  of options, since no interaction acts on a sale yet, and its page has no control
+  which leads back to the landing page: the Cashier uses the browser. Item entry gives
+  the sale its first option. Whether leaving a sale for the landing page is an option
+  (a constant for `cashierVisitsCheckout`) belongs with the one-sale-per-cashier
+  thread.
+- **A named refusal reached from a control.** Not found and "started by another
+  cashier" are pages, which is right for navigation. Item entry will reach the same
+  outcomes from an htmx request, where a page lands inside `#register`. Same question
+  as "Errors under htmx" below.
+- **Manager override (`*a`).** A single-use grant given at the Cashier's register is
+  proposed in §Cut of UC1 into interactions, and Larman's variation `*a` (an
+  authorization code typed on the keyboard) supports it. Open: the name
+  `managerAuthorizesOverride` says Manager while the session's principal is the
+  Cashier, and whether the shared guard is a subcase (`subcases.md` is not in the
+  project's module list yet).
+- **Customer steps with two actors.** 7b-1 (Customer enters credit account information)
+  and 7b-8 (Customer signs) have no system actor here. Proposed: the Cashier keys the
+  account, and the signature is on paper. Larman's p. 72 allows both (variations 7a and
+  7b) and leaves the first as an open issue of his own ("can the customer directly use
+  the card reader, or does the cashier have to do it?").
+- **Credit payment and the shape of a writing interaction.** The authorization answer
+  decides the write, while the methodology puts the transaction block before external
+  calls. Larman's display-then-confirm steps give a persisted pending payment first, but
+  "approved and not recorded" remains possible and needs a decision.
+- **Errors under htmx.** `presentError` answers 500 with the error fragment, and the
+  refusal of a non-Cashier answers 403 with a whole page. htmx 4 swaps every response
+  except 204 and 304, error statuses included (htmx 2 did not), so both land in the
+  target of the control which sent the request. Whether that is the right place, and
+  whether a refusal should be a fragment for an htmx request, is not designed yet
+  (`hx-status` gives a target per status).
+- **The htmx swap is not confirmed in a browser.** The checkout page was seen in a
+  browser with the sales started from it (2026-12-14), so the control posts and the
+  sale is saved. That the started sale replaces the content of `#register` in place is
+  covered only by the HTML the integration tests read. The same holds for the pushed
+  URL: the tests read the `HX-Push-Url` header, nobody has yet watched the address bar
+  change, a reload show the sale, or the back button return to the landing page.
 - **External systems.** Accounting, Inventory, tax calculator and Payment Authorization
   Service are driven ports; whether they get stub adapters only is undecided.
-- **Git.** The repository is initialised on `main` with no commit and no remote. The
-  branch model (`dev` + `claude/<issue>_*`, or something lighter for a public demo) is
-  undecided.
 
 ## Comparisons to reference projects
 

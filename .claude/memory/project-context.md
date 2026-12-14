@@ -32,37 +32,76 @@ htmx + Thymeleaf UI. Tutorial/showcase, not production.
 | Web | Spring MVC (`spring-boot-starter-webmvc`), Thymeleaf |
 | htmx | 4.0.2 (WebJar) + `htmx-spring-boot-thymeleaf` 6.0.1 |
 | Styling | Bootstrap 5.3.8 (WebJar, `webjars-locator-lite` for version-less URLs) |
-| Security | Spring Security + `thymeleaf-extras-springsecurity6` |
+| Security | Spring Security, form login, two in-memory users; `thymeleaf-extras-springsecurity6` |
 | Lombok | Boot-managed, annotation processor configured |
-| Tests | JUnit 5, `spring-boot-starter-webmvc-test`, `-security-test`, ArchUnit 1.5.1 |
-| Persistence | not decided, nothing declared |
+| Tests | JUnit 5, `spring-boot-starter-webmvc-test`, `-security-test`, ArchUnit 1.5.1, Testcontainers (PostgreSQL) for `*IT` |
+| Database | PostgreSQL 15.12 from `docker-compose.yaml` (host port **5433**, database `poscleandb`) |
+| Schema | Flyway (`spring-boot-starter-flyway`), `src/main/resources/db/migration` (`V1.0__sale.sql`) |
+| Persistence adapter | Spring Data JDBC (`spring-boot-starter-data-jdbc`) + MapStruct 1.6.3 |
+| Identifiers | JNanoID 2.0.0 (`com.aventrix.jnanoid:jnanoid`): short random strings |
 
-Dependencies are declared but nothing uses them yet (no controller, template or
-security configuration).
+`/` and `/webjars/**` are open; every other URL requires login (see extended §Security).
+Which actor may perform an interaction is asserted in the use case.
 
 ## Package structure
 
-Root package `com.github.posclean`. Only the generated application class exists; no
-`core/` or `infrastructure/` packages yet.
+Root package `com.github.posclean` (holds `PosCleanApplication`).
+
+| Package | Content |
+|---|---|
+| `core.model` | `InvalidDomainObjectError`, `DomainValidation` |
+| `core.model.sale` | `Sale`, `SaleId` |
+| `core.model.user` | `UserId` |
+| `core.port` | `ErrorHandlingPresenterOutputPort` |
+| `core.port.security` | `SecurityOperationsOutputPort`, `SecurityError` and its three subtypes |
+| `core.port.persistence` | `PersistenceGatewayOutputPort`, `PersistenceOperationsError` |
+| `core.port.ids` | `IdsOperationsOutputPort` |
+| `core.port.transaction` | `TransactionOperationsOutputPort`, `TransactionOperationsError` |
+| `core.usecase.welcome` | `WelcomeInputPort`, `WelcomeUseCase`, `WelcomePresenterOutputPort` |
+| `core.usecase.checkout` | `ProcessSaleInputPort`, `ProcessSaleUseCase`, `ProcessSalePresenterOutputPort`, `ProcessSaleOption` |
+| `infrastructure.config` | `UseCaseConfig` (composition root), `SecurityConfig` (filter chain, users) |
+| `infrastructure.adapter.web` | `@WebController`, `ViewRenderer`, `AbstractWebPresenter` |
+| `infrastructure.adapter.web.welcome` | `WelcomeController`, `WelcomePresenter` |
+| `infrastructure.adapter.web.checkout` | `ProcessSaleController`, `ProcessSalePresenter` |
+| `infrastructure.adapter.persistence` | `PostgresPersistenceAdapter`, `DbMapper`, `SaleDbEntity`, `SaleDbEntityRepository` |
+| `infrastructure.adapter.ids` | `JNanoIdsAdapter` |
+| `infrastructure.adapter.transaction` | `SpringTransactionAdapter` |
+| `infrastructure.adapter.security` | `SpringSecurityAdapter` |
+
+Templates: `src/main/resources/templates/<summarygoal>/`, shared ones in `common/`.
 
 ## Entry points
 
 - Main class: `com.github.posclean.PosCleanApplication`.
-- `src/main/resources/application.properties`: `spring.application.name=pos-clean` only.
-- Tests: `PosCleanApplicationTests` (generated context-load test).
+- `src/main/resources/application.properties`: application name, the datasource of the
+  docker-compose database, one Thymeleaf setting.
+- `GET /` → `WelcomeController` → `WelcomeUseCase` → `WelcomePresenter` → `welcome/home`.
+- `GET /checkout`, `POST /sales` and `GET /sales/{saleId}` → `ProcessSaleController` →
+  `ProcessSaleUseCase` → `ProcessSalePresenter` → `checkout/checkout`, `checkout/sale`,
+  `checkout/sale-page`.
+- Unit tests (`test` phase, no Docker): `ArchitectureTest` (ArchUnit), one `*UseCaseTest`
+  per use case, `SaleTest`, `SpringSecurityAdapterTest`, `JNanoIdsAdapterTest`.
+- Integration tests (`verify` phase, application context + PostgreSQL container):
+  `OneWayFlowIT` (rendering through MockMvc), `SecurityConfigIT`, `PersistenceSetupIT`,
+  `ProcessSaleIT` (HTTP to database and back), one `*AdapterIT` per database-backed
+  adapter.
 
 ## Run and test
 
-Maven goals: `verify`, `spring-boot:run`, `test -Dtest=<TestClass>`. A JDK 25 is
-required. The exact invocation on this workstation is in the untracked
-`CLAUDE.local.md` (see `.claude/CLAUDE.md` §Build).
+- `docker compose up -d` starts the development database; `spring-boot:run` needs it.
+- Maven goals: `verify` (needs a running Docker daemon, not the compose database),
+  `spring-boot:run`, `test -Dtest=<TestClass>`, `verify -Dit.test=<ITClass>`.
+- A JDK 25 is required. The exact invocation on this workstation is in the untracked
+  `CLAUDE.local.md` (see `.claude/CLAUDE.md` §Build).
+- `.mcp.json` declares a `postgres` MCP server on the compose database, with the
+  read-only role `claude_readonly`.
 
 ## Repo and workflow
 
 - Git repository, **public** on GitHub. Tracked files carry nothing machine-specific or
   institutional (see `.claude/CLAUDE.md` §Notes).
-- Only `main` exists, with no commit and no remote yet. The branch model is undecided —
-  see `design-notes.md` §Open threads.
+- Remote `origin` is `github.com/gushakov/pos-clean`. Branches: `main` and `dev`; work
+  happens on `claude/<issue>_*` branches cut from `dev`, with pull requests against `dev`.
 - `petstore-clean` is an earlier Clean DDD + htmx + Thymeleaf demo by the same author
   (Boot 3.5, htmx 2).
 
@@ -70,12 +109,14 @@ required. The exact invocation on this workstation is in the untracked
 
 | Actor | Role in UC1 | Authentication |
 |---|---|---|
-| `Cashier` | primary actor | Spring Security, in-memory user details (not configured yet) |
-| `Manager` | performs override operations | Spring Security, in-memory user details (not configured yet) |
+| `Cashier` | primary actor | in-memory user `cashier`, role `CASHIER` |
+| `Manager` | performs override operations | in-memory user `manager`, role `MANAGER` |
+
+Each demo user's password is its name.
 
 ## Use case index
 
 | Use case | Status |
 |---|---|
-| `welcome` — one htmx/Thymeleaf page styled with Bootstrap 5 | planned, first to implement |
-| Process Sale (Larman UC1) | to be designed — see `uc1-process-sale.md` |
+| `welcome` — `userVisitsWelcomePage`, one Bootstrap page | implemented; open to anyone, links to the checkout |
+| `checkout` — Process Sale (Larman UC1) | three interactions of about 25: `cashierVisitsCheckout`, `cashierStartsNewSale`, `cashierRequestsRecovery`. Requirements in `uc1-process-sale.md`, the agreed cut in `design-notes.md` §Cut of UC1 into interactions |
