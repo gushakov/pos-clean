@@ -107,6 +107,96 @@ through the Cashier; there is no self-service checkout.
   The first migration, the persistence port and its adapter arrive with the first
   interaction which saves something.
 
+## Proposed cut of UC1 into interactions — NOT yet agreed
+
+Proposal from the design session of 2026-12-14, recorded so that the next session can
+start from it. Nothing below is decided; names and groupings are open.
+
+**The framing.** Larman already has the interactions: he calls them *system operations*
+(`makeNewSale`, `enterItem(itemID, quantity)`, `endSale`, `makePayment(amount)` in his
+system sequence diagram — cited from memory, to check against the book). He then
+dissolves them into a controller class and a noun-derived object graph. Here they stay
+first-class: system operation → interaction, his controller → the input port, the
+postconditions of his operation contracts → the write set of the transaction block.
+
+**One input port** for everything UC1 labels, plus a separate one for *Find Product
+Help*, which Larman underlines as a use case of its own.
+
+| Interaction | Larman |
+|---|---|
+| `cashierStartsNewSale` | 2 |
+| `cashierEntersItem(id, quantity)` | 3–4, 3a, 3a-2a, 3b |
+| `cashierEntersItemAtManualPrice` | 3c, 3a-2b |
+| `cashierOverridesItemPrice` | 4a |
+| `cashierRemovesItem` | 3-6a |
+| `cashierRecordsTaxExemptStatus` | 2-4a |
+| `cashierEndsItemEntry` | 5, 5a (his `endSale`; the only call of the tax service) |
+| `cashierAppliesDiscount`, `cashierAppliesAccountCredit`, `cashierRecordsCoupon` | 5b, 5c, 7f |
+| `cashierEntersCashTendered` | 7a, then 8 and 9 |
+| `cashierEntersCreditAccount`, `cashierConfirmsCreditPayment` | 7b |
+| `cashierCancelsPayment` | 7e, 7b-3a |
+| `cashierCancelsSale`, `cashierSuspendsSale`, `cashierResumesSuspendedSale` | 3-6b (and 6a-1a), 3-6c, 1a |
+| `cashierRequestsRecovery` | `*b` |
+| `managerAuthorizesOverride` | `*a` |
+| `cashierRequestsGiftReceipt`, `cashierRequestsReceiptAgain` | 9b, 9c |
+| `cashierSearchesProducts` (Find Product Help) | 3a-2c |
+
+Steps 1, 6 and 10 are between actors and get no method. 7c and 7d stay stubs, as in
+Larman.
+
+**Where an extension goes.** Sorting each extension into one destination is the point of
+the demo; the sorting is meant to become a traceability table.
+
+- *The same interaction, nothing to add* — 3a-2a (typing the ID) is `cashierEntersItem`
+  again.
+- *A branch with its own presented outcome* — 3a, 1a-2a, 3-6a-2a, 7b-4a/5a/5b, 7f-1a,
+  5a-1a. "System signals error" in Larman is an outcome, never `presentError`.
+- *A new interaction* — whenever the actor initiates the step (the table).
+- *A policy or a pure domain service fed values* — price rules, discount rules, void
+  limit, coupon applicability, credit "down to 0", rebates (9a). 3c and 3a-2b collapse
+  into one interaction: a policy says whether the manual price needs an override.
+- *An adapter* — the restart of the tax service in 5a; only 5a-1a reaches the use case.
+- *The methodology itself* — `*b`: interactions hold no state, so every step is
+  recoverable already.
+- *Hypermedia* — Find Product Help presents candidates whose control is
+  `cashierEntersItem`; the actor's navigation composes the two use cases, no subcase.
+
+**Step ranges are the set of next options.** The labels "3-6a", "2-4a", "at any time"
+say when an extension is available. One pure function, (state of the sale, override
+grant) → set of next options, would serve twice: the presenter renders it as controls,
+and each interaction checks its own option against it as a guard. Larman names the modes
+himself ("item entry mode", "Manager-authorized mode"). This lifecycle is expected to be
+the first behaviour to crystallize on a model.
+
+**Manager override.** Larman's flow is: the Cashier attempts, the System refuses and
+suggests an override, the Cashier "gets the override and repeats" (3-6a-2a). Proposed:
+`managerAuthorizesOverride(code)` runs at the Cashier's register inside the Cashier's
+session, the Manager being a second principal verified through the security port. It
+persists a single-use grant, consumed in the transaction of the operation it authorizes;
+"Manager-authorized mode" is derived from an unconsumed grant. The guard shared by
+3-6a, 4a and 3a-2b is the one subcase candidate (a guarded prologue). Exceeding the void
+limit is an outcome with a next step, so a domain policy and not a security error.
+
+**Consequences of loading the sale in every interaction.**
+
+- A sale in progress belongs to its cashier, a suspended one to nobody until resumed:
+  an authorization rule checked after the load.
+- What came from outside is stored when obtained (the price given by the price rules,
+  the tax returned at step 5); totals are recomputed from stored facts.
+- The override grant, a pending credit payment and the mode are persisted too.
+- Two writes are contested and need a detector: two registers resuming the same
+  suspended sale, and the consumption of the grant.
+- A sale left in progress by a closed browser is the `*b` case: after login the
+  "recover sale" control is offered only if one exists.
+- The sale ID is typed by a human (suspend receipt, 1a): short, not a UUID.
+- No `Register` type: "any register" is any browser.
+
+**Proposed order.** (1) main scenario with cash, 3a and 3b, stub tax, accounting and
+inventory, step 8 as an event published in the block; (2) lifecycle: remove under the
+limit, cancel, suspend and resume, recovery, tax-exempt; (3) Manager override: 3-6a-2a,
+4a, manual price; (4) credit and 7e; (5) discounts, coupons, account credit, receipts,
+Find Product Help.
+
 ## Methodology assessment
 
 Nothing to assess yet — no use case code exists. Template `clean-ddd-core-only` was
@@ -118,12 +208,23 @@ presentation; this project is where those conventions get worked out.
 
 - **Scope of UC1.** Which extensions the demo implements, and in which order. Larman
   himself leaves 7c (check) and 7d (debit) as stubs.
-- **Cutting UC1 into interactions.** UC1 is one user-goal use case spanning many
-  Cashier–System exchanges; how it maps to interaction methods is the subject of the
-  design session.
-- **Manager override (`*a`).** How "System enters Manager-authorized mode" on a
-  Cashier's register maps onto two Spring Security users, and whether override logic
-  shared across extensions (3a-2b, 3-6a, 4a) calls for `subcases.md`.
+- **Cutting UC1 into interactions.** A cut is proposed, not agreed: see §Proposed cut of
+  UC1 into interactions. To settle first in the next design session.
+- **Manager override (`*a`).** A single-use grant given at the Cashier's register is
+  proposed in the same section; whether the shared guard is a subcase (`subcases.md` is
+  not in the project's module list yet) is open.
+- **Technology and Data Variations are not indexed.** `uc1-process-sale.md` stops at
+  p. 71. Larman's p. 72 lists variations which bear on the design (how a Manager
+  override is entered, how credit account information and the signature are captured,
+  item identifier coding schemes) and a special requirement on pluggable business
+  rules. To index from the PDF before relying on them: they were cited from memory.
+- **Customer steps with two actors.** 7b-1 (Customer enters credit account information)
+  and 7b-8 (Customer signs) have no system actor here. Proposed: the Cashier keys the
+  account, and the signature is on paper; depends on the variations above.
+- **Credit payment and the shape of a writing interaction.** The authorization answer
+  decides the write, while the methodology puts the transaction block before external
+  calls. Larman's display-then-confirm steps give a persisted pending payment first, but
+  "approved and not recorded" remains possible and needs a decision.
 - **Errors under htmx.** `presentError` answers 500 with the error fragment. Where that
   fragment lands for an htmx request (target, retarget header, htmx 4's handling of
   error statuses) is not designed yet.
