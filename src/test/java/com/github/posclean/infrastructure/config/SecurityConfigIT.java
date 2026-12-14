@@ -7,6 +7,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.web.servlet.MockMvc;
 
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestBuilders.formLogin;
+import static org.springframework.security.test.web.servlet.response.SecurityMockMvcResultMatchers.authenticated;
+import static org.springframework.security.test.web.servlet.response.SecurityMockMvcResultMatchers.unauthenticated;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -35,6 +38,24 @@ class SecurityConfigIT extends AbstractPostgresIT {
         mockMvc.perform(get("/anything-else"))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/login"));
+    }
+
+    @Test
+    void cashierSignsInWithTheRoleOfCashier() throws Exception {
+        mockMvc.perform(formLogin().user("cashier").password("cashier"))
+                .andExpect(authenticated().withUsername("cashier").withRoles("CASHIER"));
+    }
+
+    @Test
+    void managerSignsInWithTheRoleOfManager() throws Exception {
+        mockMvc.perform(formLogin().user("manager").password("manager"))
+                .andExpect(authenticated().withUsername("manager").withRoles("MANAGER"));
+    }
+
+    @Test
+    void wrongPasswordSignsNobodyIn() throws Exception {
+        mockMvc.perform(formLogin().user("cashier").password("not-the-password"))
+                .andExpect(unauthenticated());
     }
 
 }

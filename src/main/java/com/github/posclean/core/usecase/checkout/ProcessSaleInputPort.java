@@ -1,0 +1,20 @@
+package com.github.posclean.core.usecase.checkout;
+
+/**
+ * Larman's UC1, <em>Process Sale</em>: one method per interaction, each named after the
+ * actor who initiates it. The step and extension labels in the comments are Larman's.
+ */
+public interface ProcessSaleInputPort {
+
+    /**
+     * The Cashier arrives at the checkout, identified and authenticated (the
+     * precondition of UC1), and is shown where they may go from there.
+     */
+    void cashierVisitsCheckout();
+
+    /**
+     * Step 2: Cashier starts a new sale.
+     */
+    void cashierStartsNewSale();
+
+}

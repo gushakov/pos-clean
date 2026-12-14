@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Checkout</title>
+    <link rel="stylesheet" th:href="@{/webjars/bootstrap/css/bootstrap.min.css}">
+</head>
+<body>
+<main class="container py-4">
+    <div class="alert alert-warning" role="alert">
+        The checkout is for cashiers: you are not signed in as one.
+    </div>
+    <a class="btn btn-outline-secondary btn-sm" th:href="@{/logout}">Sign out</a>
+</main>
+</body>
+</html>

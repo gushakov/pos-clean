@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Checkout</title>
+    <link rel="stylesheet" th:href="@{/webjars/bootstrap/css/bootstrap.min.css}">
+    <script th:src="@{/webjars/htmx.org/dist/htmx.min.js}" defer></script>
+</head>
+<body>
+<main class="container py-4">
+    <header class="d-flex justify-content-between align-items-center mb-4">
+        <h1 class="h3 mb-0">Checkout</h1>
+        <a class="btn btn-outline-secondary btn-sm" th:href="@{/logout}">Sign out</a>
+    </header>
+
+    <!-- The outcome of an interaction started from this page replaces the content of
+         this element. -->
+    <div id="register">
+
+        <!-- Controls: one per option handed to the presenter, none otherwise. -->
+        <form th:if="${options.contains('START_NEW_SALE')}"
+              th:action="@{/sales}" method="post"
+              th:attr="hx-post=@{/sales}" hx-target="#register" hx-swap="innerHTML"
+              class="mb-4">
+            <button type="submit" class="btn btn-primary btn-lg">Start a new sale</button>
+        </form>
+
+        <section>
+            <h2 class="h5">Your sales</h2>
+            <p th:if="${sales.isEmpty()}" class="text-body-secondary">You have not started a sale yet.</p>
+            <ul th:unless="${sales.isEmpty()}" class="list-group">
+                <li th:each="sale : ${sales}" class="list-group-item">
+                    Sale <span th:text="${sale.id.value}">7K3QWD</span>
+                </li>
+            </ul>
+        </section>
+
+    </div>
+</main>
+</body>
+</html>
