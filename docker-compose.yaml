@@ -1,0 +1,19 @@
+services:
+
+  # Local development database. Throwaway credentials, not secrets. The host port is 5433
+  # so that this container can run next to another local PostgreSQL on the default 5432.
+  db:
+    image: postgres:15.12
+    container_name: posclean-db
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_DB: poscleandb
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./.claude/init-pg-readonly.sql:/docker-entrypoint-initdb.d/init-pg-readonly.sql:ro
+
+volumes:
+  postgres-data:

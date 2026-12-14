@@ -1,5 +1,6 @@
 package com.github.posclean.infrastructure.config;
 
+import com.github.posclean.infrastructure.AbstractPostgresIT;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -12,7 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @AutoConfigureMockMvc
-class SecurityConfigTest {
+class SecurityConfigIT extends AbstractPostgresIT {
 
     @Autowired
     MockMvc mockMvc;

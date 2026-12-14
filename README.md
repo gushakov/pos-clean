@@ -24,6 +24,19 @@ The fully dressed use case (main success scenario and all extensions) is in chap
 - Thymeleaf with htmx ([htmx-spring-boot](https://github.com/wimdeblauwe/htmx-spring-boot))
 - Bootstrap 5
 - Spring Security, with two in-memory users for the actors of the use case: `Cashier` and `Manager`
+- PostgreSQL, with the schema managed by Flyway
+
+### Running locally
+
+Requirements: JDK 25, Maven and Docker.
+
+```bash
+docker compose up -d      # PostgreSQL on localhost:5433
+mvn spring-boot:run       # http://localhost:8080
+```
+
+`mvn verify` runs the integration tests against a throwaway PostgreSQL container (Testcontainers): it needs a
+running Docker daemon, not the database above.
 
 ### Status
 

@@ -62,6 +62,51 @@ The "first rendering wins" guard and the "never throw back" rule make two method
 rules mechanical on the driven side: presentation is terminal, and no exception returns
 from presenter to use case.
 
+## Why the sale lives in the database and not in a session
+
+Decided in the design session of 2026-12-14. An interaction holds no conversational
+state: it loads the sale by its ID, acts, saves, presents. The HTTP session carries the
+authenticated user and nothing else.
+
+Three of Larman's extensions then stop being separate mechanisms: recovery after a
+failure (`*b`), suspending a sale (3-6c) and resuming it on another register (1a) are
+each a load by ID. A sale kept in a session would have needed one mechanism per
+extension.
+
+The sale ID is explicit in the URL of every control the presenter renders. The
+alternative, "the current sale of this cashier" resolved from the principal, would have
+made one-sale-per-cashier a structural assumption instead of a rule. With the ID in the
+URL the hypermedia is the back-channel: a raw token, relayed by the controller and
+checked again against the stored state.
+
+## Why the model is not written first
+
+Larman's book gives a complete domain model for this use case, in Java. It is
+deliberately not taken as the starting point. Use cases come first here; a model type is
+created when an interaction must persist or present it, and behaviour moves onto a model
+when a second interaction needs the same computation. Which of Larman's classes survive
+is something the project is meant to show, not assume.
+
+The actors are `Cashier` and `Manager` only. The Customer is a stakeholder who acts
+through the Cashier; there is no self-service checkout.
+
+## Persistence setup choices
+
+- **PostgreSQL in Docker, not an embedded database.** The schema is a design artifact
+  written by hand in Flyway migrations, and it is inspected as the project grows; a real
+  server makes that natural. The setup mirrors `game-clean`.
+- **Tests own their database.** A test which starts the application context gets a
+  PostgreSQL container from Testcontainers, never the compose database: the compose
+  volume keeps rows between runs and is shared with the running application, so a test
+  against it would not start from a known state.
+- **`*IT` naming and failsafe.** The tests which need the container run in `verify`, so
+  `mvn test` stays runnable without Docker.
+- **Host port 5433.** The compose database can run next to another local PostgreSQL
+  (the sibling demo's, for one) on 5432.
+- **No table yet, and no Spring Data JDBC.** The setup stops at a datasource and Flyway.
+  The first migration, the persistence port and its adapter arrive with the first
+  interaction which saves something.
+
 ## Methodology assessment
 
 Nothing to assess yet — no use case code exists. Template `clean-ddd-core-only` was
@@ -84,8 +129,9 @@ presentation; this project is where those conventions get worked out.
   error statuses) is not designed yet.
 - **Welcome actor.** `userVisitsWelcomePage` asserts no actor; it needs revisiting once
   the security port and the `Cashier` / `Manager` users exist.
-- **Persistence.** Not decided. UC1's success guarantee requires the sale to be saved,
-  and `*b` requires state recoverable from any step.
+- **Persistence adapter.** The database is set up (see §Persistence setup choices); the
+  gateway port, Spring Data JDBC, MapStruct and the transaction port are still to come,
+  with the first interaction which writes.
 - **External systems.** Accounting, Inventory, tax calculator and Payment Authorization
   Service are driven ports; whether they get stub adapters only is undecided.
 
