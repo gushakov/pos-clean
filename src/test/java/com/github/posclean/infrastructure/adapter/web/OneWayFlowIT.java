@@ -1,5 +1,6 @@
 package com.github.posclean.infrastructure.adapter.web;
 
+import com.github.posclean.infrastructure.AbstractPostgresIT;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -27,7 +28,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @WithMockUser
-class OneWayFlowTest {
+class OneWayFlowIT extends AbstractPostgresIT {
 
     @Autowired
     MockMvc mockMvc;

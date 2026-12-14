@@ -31,7 +31,22 @@ Process Sale interactions are to be cut during the design session.
 
 ## Persistence specifics
 
-None. No database, driver, Spring Data or Flyway dependency is declared.
+The database is PostgreSQL; its schema is owned by Flyway. There is no persistence
+adapter, no port and no table yet.
+
+- **Development database** — `docker-compose.yaml`, service `db`, container
+  `posclean-db`, image `postgres:15.12`, database `poscleandb`, user `postgres`, host
+  port 5433 (container port 5432), named volume `postgres-data`.
+  `spring.datasource.*` in `application.properties` points at it.
+- **Read-only role** — `.claude/init-pg-readonly.sql` is mounted into the container's
+  init directory and creates `claude_readonly` (connect, schema usage, `SELECT` by
+  default privileges on what `postgres` creates later). It runs only when the data
+  volume is empty: a change to the script needs the volume recreated.
+- **MCP** — `.mcp.json` declares the `postgres` server with that role.
+- **Flyway** — auto-configured by `spring-boot-starter-flyway` and migrating at startup
+  from `classpath:db/migration`. The directory does not exist yet, so Flyway logs
+  `No migrations found` at WARN and applies nothing.
+- **Not declared yet** — Spring Data JDBC, MapStruct, a transaction port.
 
 ## Security specifics
 
@@ -73,7 +88,7 @@ Rendering API (from a presenter):
 | `render("goal/view", model)` | the same with a model |
 | `render(FragmentsRendering.fragment(..).fragment(..).header("HX-Trigger", ..).status(..).build())` | several fragments in one response (htmx out-of-band swaps), response headers, status |
 
-Guarantees of `ViewRenderer`, each covered in `OneWayFlowTest`:
+Guarantees of `ViewRenderer`, each covered in `OneWayFlowIT`:
 
 - The first rendering of a request is the only one. A second call is logged at ERROR
   and ignored (request attribute flag).
@@ -104,10 +119,24 @@ Static assets come from WebJars, referenced without a version through `th:href` 
 
 ## Test specifics
 
-- `OneWayFlowTest` registers a test-only `@WebController` which drives `ViewRenderer`
+- **Two families.** A class named `*Test` runs in the `test` phase (surefire) and needs
+  no Docker. A class named `*IT` runs in the `verify` phase (failsafe): it starts the
+  application context, which needs a database.
+- **`AbstractPostgresIT`** (`src/test/java/.../infrastructure/`) — base class of every
+  `*IT`. It starts one PostgreSQL container (Testcontainers, image `postgres:15.12`) in
+  a static initializer, shared by the whole run, and exposes it with
+  `@ServiceConnection`, which replaces `spring.datasource.*`. The compose database is
+  never used by a test. Every `@SpringBootTest` class extends it.
+- The container class is `org.testcontainers.postgresql.PostgreSQLContainer`
+  (Testcontainers 2, not generic), from the module `testcontainers-postgresql`.
+- `PersistenceSetupIT` pins the setup: the datasource is PostgreSQL and the `Flyway`
+  bean exists with nothing pending.
+- `OneWayFlowIT` registers a test-only `@WebController` which drives `ViewRenderer`
   directly, with templates under `src/test/resources/templates/test/`.
-- `OneWayFlowTest` runs with `@WithMockUser`: its probe URLs are not open.
+- `OneWayFlowIT` runs with `@WithMockUser`: its probe URLs are not open.
 - There is no bare context-load test; the `@SpringBootTest` classes cover startup.
+- After renaming or deleting a test class, build with `clean`: the old `.class` stays
+  in `target/test-classes` and still runs.
 
 ## Dependencies
 
@@ -121,7 +150,11 @@ Static assets come from WebJars, referenced without a version through `th:href` 
 | Version-less WebJar URLs | `org.webjars:webjars-locator-lite` | Boot-managed |
 | htmx script | `org.webjars.npm:htmx.org` | `${htmx.version}` 4.0.2 |
 | Bootstrap | `org.webjars:bootstrap` | `${bootstrap.version}` 5.3.8 |
+| Flyway auto-configuration, JDBC, HikariCP | `spring-boot-starter-flyway` | Boot-managed |
+| Flyway's PostgreSQL module | `org.flywaydb:flyway-database-postgresql` | Boot-managed |
+| JDBC driver | `org.postgresql:postgresql` (runtime) | Boot-managed |
 | Test slices | `spring-boot-starter-test`, `-webmvc-test`, `-security-test` | Boot-managed |
+| PostgreSQL container for `*IT` | `org.testcontainers:testcontainers-postgresql`, `spring-boot-testcontainers` | Boot-managed |
 | Architecture tests | `com.tngtech.archunit:archunit-junit5` | `${archunit.version}` 1.5.1 |
 
 Notes:
@@ -131,6 +164,10 @@ Notes:
   htmx 2.0.2; its templates are not a drop-in reference for htmx attributes.
 - `htmx-spring-boot-thymeleaf` brings `htmx-spring-boot` transitively; there is no
   direct entry for the latter.
+- `spring-boot-starter-flyway` brings `spring-boot-starter-jdbc` (and so the datasource
+  auto-configuration) transitively; there is no direct JDBC starter entry.
+- `maven-failsafe-plugin` is declared with the `integration-test` and `verify` goals;
+  its version is Boot-managed.
 - The `maven-compiler-plugin` block redeclares `default-compile` / `default-testCompile`
   only to set the Lombok annotation-processor path (Spring Initializr output).
 
