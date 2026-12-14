@@ -36,6 +36,32 @@ controls in an htmx/Thymeleaf fragment; the browser displays HTML and nothing mo
 htmx is what makes this practical without full page reloads while keeping the client
 free of application logic.
 
+## Why the presenter renders through Spring's view machinery
+
+Spring Web MVC's idiom is a controller returning a view name or a model, which hands
+control back up to the `DispatcherServlet`. The methodology needs the opposite: the
+controller's job ends with the call, and the presenter performs the terminal act.
+
+`petstore-clean` solved it by having the presenter build a Thymeleaf `WebContext` by
+hand and call the template engine on the raw response. That works for plain templates
+but steps outside Spring's Thymeleaf integration: no request context (so no CSRF token
+injected in forms, which matters here because Spring Security is on), a hard-coded
+locale, no way to send several fragments or htmx response headers, and a failing
+template propagates back into the use case as an exception.
+
+Here the presenter stays the one who renders, but it drives Spring's own `View`
+objects: `FragmentsRendering` (Spring 6.2+) is a `View`, so it can be resolved and
+rendered from anywhere, not only returned from a handler. The one-way flow is kept and
+nothing of the framework integration is lost.
+
+Presenters are singletons, unlike `petstore-clean`'s request-scoped ones: the only
+per-request state is the response, and Spring's injected proxies already scope it. Use
+cases remain prototypes.
+
+The "first rendering wins" guard and the "never throw back" rule make two methodology
+rules mechanical on the driven side: presentation is terminal, and no exception returns
+from presenter to use case.
+
 ## Methodology assessment
 
 Nothing to assess yet — no use case code exists. Template `clean-ddd-core-only` was
@@ -53,6 +79,11 @@ presentation; this project is where those conventions get worked out.
 - **Manager override (`*a`).** How "System enters Manager-authorized mode" on a
   Cashier's register maps onto two Spring Security users, and whether override logic
   shared across extensions (3a-2b, 3-6a, 4a) calls for `subcases.md`.
+- **Errors under htmx.** `presentError` answers 500 with the error fragment. Where that
+  fragment lands for an htmx request (target, retarget header, htmx 4's handling of
+  error statuses) is not designed yet.
+- **Welcome actor.** `userVisitsWelcomePage` asserts no actor; it needs revisiting once
+  the security port and the `Cashier` / `Manager` users exist.
 - **Persistence.** Not decided. UC1's success guarantee requires the sale to be saved,
   and `*b` requires state recoverable from any step.
 - **External systems.** Accounting, Inventory, tax calculator and Payment Authorization
