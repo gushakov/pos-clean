@@ -297,6 +297,54 @@ First observations from `ProcessSaleUseCase`: the four-step shape of an interact
 which writes fits `cashierStartsNewSale` without adjustment, and the transaction port
 needed one method (`doInTransaction(Runnable)`), no flag and no result.
 
+### Is UC1 a good exercise for Clean DDD? (assessment of 2026-12-14)
+
+Taken after two interactions, neither with domain logic: no load-guard-mutate, no
+contested write, no external call. It says what the exercise promises, not yet what it
+delivers.
+
+**Where the methodology decided for us.** Three structural questions were settled by a
+rule and its stated reason, with no debate: `SaleOption` is a model because it reaches
+the presenter; a refused actor is a named outcome because the presenter may not take a
+port's type; the transaction port has one method because nothing needed more. One
+question had to be chosen: `security.md` (the presenter reads the error's flag) and the
+disjoint-doors rule pull apart (see §Why a refused actor is a named outcome).
+
+**What makes UC1 a good exercise.**
+
+- *A built-in comparison.* Larman publishes his own design for the same text and goes
+  the opposite way: system operations dissolve into a controller and a noun-derived
+  object graph. A reader can check this project against his.
+- *The extensions force the sorting.* They are dense and of different kinds, and the
+  step-range labels ("3-6a", "at any time") are an availability function which Larman
+  wrote down without modelling. The set of next options falls out of his text.
+- *It finds holes in the specification.* Four before any domain logic: the screen
+  before step 2, an amount tendered below the total, the list of sales, and the
+  one-sale-per-register rule which suspend (3-6c) implies and nothing states.
+- *The hard cases exist.* Credit authorization (an external answer decides the write)
+  and the Manager override (two actors, one session) will test the doctrine instead of
+  illustrating it.
+
+**Where it is weak.**
+
+- *Aggregate emergence gets little exercise.* UC1 is one actor, one aggregate and a
+  mostly linear conversation. Expected result: `Sale`, its lines, a payment and a
+  product description survive much as Larman has them, while `Register`, `Store` and
+  the controller disappear. Real, but modest. Emergence needs a second use case pulling
+  on the same data; *Handle Returns*, which Larman names, is the obvious candidate.
+- *One class of some 25 interactions is a presentation risk.* It follows the doctrine,
+  but a sceptical reader sees a very long class and concludes "transaction script".
+  The demo has to make visible what keeps it from being one: the function which
+  computes the options, and the policies on the model.
+- *Two theses compete.* UC1 serves the hypermedia thesis (modes, step ranges) at least
+  as well as it serves Clean DDD, and a point of sale in a browser turns the device
+  steps (cash drawer, printer, card reader) into stubs.
+
+**When to judge.** After credit payment and the Manager override are written. If the
+four-step shape of a writing interaction and the single-use grant come out clean
+there, the demo is convincing; if they need exceptions, that is the more interesting
+result to write about.
+
 ## Open threads
 
 - **Scope of UC1.** Which extensions the demo implements. Larman himself leaves 7c
