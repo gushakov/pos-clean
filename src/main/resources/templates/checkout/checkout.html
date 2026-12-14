@@ -1,18 +1,11 @@
 <!DOCTYPE html>
 <html lang="en" xmlns:th="http://www.thymeleaf.org">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+<head th:replace="~{checkout/layout :: head}">
     <title>Checkout</title>
-    <link rel="stylesheet" th:href="@{/webjars/bootstrap/css/bootstrap.min.css}">
-    <script th:src="@{/webjars/htmx.org/dist/htmx.min.js}" defer></script>
 </head>
 <body>
 <main class="container py-4">
-    <header class="d-flex justify-content-between align-items-center mb-4">
-        <h1 class="h3 mb-0">Checkout</h1>
-        <a class="btn btn-outline-secondary btn-sm" th:href="@{/logout}">Sign out</a>
-    </header>
+    <header th:replace="~{checkout/layout :: header}"></header>
 
     <!-- The outcome of an interaction started from this page replaces the content of
          this element. -->
@@ -30,8 +23,12 @@
             <h2 class="h5">Your sales</h2>
             <p th:if="${sales.isEmpty()}" class="text-body-secondary">You have not started a sale yet.</p>
             <ul th:unless="${sales.isEmpty()}" class="list-group">
-                <li th:each="sale : ${sales}" class="list-group-item">
-                    Sale <span th:text="${sale.id.value}">7K3QWD</span>
+                <!-- A sale is a link to itself only when its recovery is offered. -->
+                <li th:each="sale : ${sales}" class="list-group-item"
+                    th:with="recoverable=${options.contains('REQUEST_RECOVERY')}">
+                    <a th:if="${recoverable}"
+                       th:href="@{/sales/{saleId}(saleId=${sale.id.value})}">Sale <span th:text="${sale.id.value}">7K3QWD</span></a>
+                    <th:block th:unless="${recoverable}">Sale <span th:text="${sale.id.value}">7K3QWD</span></th:block>
                 </li>
             </ul>
         </section>

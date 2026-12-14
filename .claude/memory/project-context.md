@@ -50,15 +50,15 @@ Root package `com.github.posclean` (holds `PosCleanApplication`).
 | Package | Content |
 |---|---|
 | `core.model` | `InvalidDomainObjectError`, `DomainValidation` |
-| `core.model.sale` | `Sale`, `SaleId`, `SaleOption` |
+| `core.model.sale` | `Sale`, `SaleId` |
 | `core.model.user` | `UserId` |
 | `core.port` | `ErrorHandlingPresenterOutputPort` |
-| `core.port.security` | `SecurityOperationsOutputPort`, `SecurityError` and its two subtypes |
+| `core.port.security` | `SecurityOperationsOutputPort`, `SecurityError` and its three subtypes |
 | `core.port.persistence` | `PersistenceGatewayOutputPort`, `PersistenceOperationsError` |
 | `core.port.ids` | `IdsOperationsOutputPort` |
 | `core.port.transaction` | `TransactionOperationsOutputPort`, `TransactionOperationsError` |
 | `core.usecase.welcome` | `WelcomeInputPort`, `WelcomeUseCase`, `WelcomePresenterOutputPort` |
-| `core.usecase.checkout` | `ProcessSaleInputPort`, `ProcessSaleUseCase`, `ProcessSalePresenterOutputPort` |
+| `core.usecase.checkout` | `ProcessSaleInputPort`, `ProcessSaleUseCase`, `ProcessSalePresenterOutputPort`, `ProcessSaleOption` |
 | `infrastructure.config` | `UseCaseConfig` (composition root), `SecurityConfig` (filter chain, users) |
 | `infrastructure.adapter.web` | `@WebController`, `ViewRenderer`, `AbstractWebPresenter` |
 | `infrastructure.adapter.web.welcome` | `WelcomeController`, `WelcomePresenter` |
@@ -76,8 +76,9 @@ Templates: `src/main/resources/templates/<summarygoal>/`, shared ones in `common
 - `src/main/resources/application.properties`: application name, the datasource of the
   docker-compose database, one Thymeleaf setting.
 - `GET /` → `WelcomeController` → `WelcomeUseCase` → `WelcomePresenter` → `welcome/home`.
-- `GET /checkout` and `POST /sales` → `ProcessSaleController` → `ProcessSaleUseCase` →
-  `ProcessSalePresenter` → `checkout/checkout`, `checkout/sale`.
+- `GET /checkout`, `POST /sales` and `GET /sales/{saleId}` → `ProcessSaleController` →
+  `ProcessSaleUseCase` → `ProcessSalePresenter` → `checkout/checkout`, `checkout/sale`,
+  `checkout/sale-page`.
 - Unit tests (`test` phase, no Docker): `ArchitectureTest` (ArchUnit), one `*UseCaseTest`
   per use case, `SaleTest`, `SpringSecurityAdapterTest`, `JNanoIdsAdapterTest`.
 - Integration tests (`verify` phase, application context + PostgreSQL container):
@@ -118,4 +119,4 @@ Each demo user's password is its name.
 | Use case | Status |
 |---|---|
 | `welcome` — `userVisitsWelcomePage`, one Bootstrap page | implemented; open to anyone, links to the checkout |
-| `checkout` — Process Sale (Larman UC1) | two interactions of about 25: `cashierVisitsCheckout`, `cashierStartsNewSale`. Requirements in `uc1-process-sale.md`, the agreed cut in `design-notes.md` §Cut of UC1 into interactions |
+| `checkout` — Process Sale (Larman UC1) | three interactions of about 25: `cashierVisitsCheckout`, `cashierStartsNewSale`, `cashierRequestsRecovery`. Requirements in `uc1-process-sale.md`, the agreed cut in `design-notes.md` §Cut of UC1 into interactions |

@@ -2,6 +2,7 @@ package com.github.posclean.infrastructure.adapter.persistence;
 
 import com.github.posclean.core.model.InvalidDomainObjectError;
 import com.github.posclean.core.model.sale.Sale;
+import com.github.posclean.core.model.sale.SaleId;
 import com.github.posclean.core.model.user.UserId;
 import com.github.posclean.core.port.persistence.PersistenceGatewayOutputPort;
 import com.github.posclean.core.port.persistence.PersistenceOperationsError;
@@ -12,6 +13,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
  * The persistence gateway: Spring Data JDBC for the rows, {@link DbMapper} between rows
@@ -39,6 +41,16 @@ public class PostgresPersistenceAdapter implements PersistenceGatewayOutputPort 
         } catch (DataAccessException e) {
             throw new PersistenceOperationsError(
                     "Cannot save new sale %s".formatted(sale.getId().getValue()), e);
+        }
+    }
+
+    @Override
+    public Optional<Sale> findSale(SaleId saleId) {
+        try {
+            return saleRepo.findById(saleId.getValue()).map(dbMapper::convert);
+        } catch (DataAccessException | InvalidDomainObjectError e) {
+            throw new PersistenceOperationsError(
+                    "Cannot load sale %s".formatted(saleId.getValue()), e);
         }
     }
 

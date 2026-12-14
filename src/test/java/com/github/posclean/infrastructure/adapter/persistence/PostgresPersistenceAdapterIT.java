@@ -47,6 +47,25 @@ class PostgresPersistenceAdapterIT extends AbstractPostgresIT {
     }
 
     @Test
+    void savedSaleIsFoundByItsId() {
+        Sale sale = newSaleOf(CASHIER);
+        gatewayOps.saveNewSale(sale);
+
+        assertThat(gatewayOps.findSale(sale.getId()))
+                .hasValueSatisfying(found -> {
+                    assertThat(found.getId()).isEqualTo(sale.getId());
+                    assertThat(found.getCashierId()).isEqualTo(CASHIER);
+                });
+    }
+
+    @Test
+    void noSaleIsFoundByAnIdWhichWasNeverSaved() {
+        assertThat(gatewayOps.findSale(new SaleId("NEVER9"))).isEmpty();
+        // longer than the column: still a question with an answer, not a fault
+        assertThat(gatewayOps.findSale(new SaleId("an-id-much-longer-than-the-column-of-the-table"))).isEmpty();
+    }
+
+    @Test
     void salesOfCashierAreTheirOwnOnlyInTheOrderOfTheirIds() {
         Sale later = saleOf("ZZZZZ9", CASHIER);
         Sale earlier = saleOf("222229", CASHIER);

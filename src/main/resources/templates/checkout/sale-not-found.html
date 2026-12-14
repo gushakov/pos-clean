@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{checkout/layout :: head}">
+    <title>Checkout</title>
+</head>
+<body>
+<main class="container py-4">
+    <header th:replace="~{checkout/layout :: header}"></header>
+    <div class="alert alert-warning" role="alert">
+        There is no sale <strong th:text="${saleId}">7K3QWD</strong>.
+    </div>
+</main>
+</body>
+</html>
