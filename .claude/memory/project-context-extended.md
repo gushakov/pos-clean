@@ -14,25 +14,72 @@
 
 ## Domain model overview
 
-No domain model exists yet. The requirements source is Larman's UC1, indexed in
-`uc1-process-sale.md`.
+The requirements source is Larman's UC1, indexed in `uc1-process-sale.md`. A model type
+exists only once an interaction must persist or present it.
+
+- `Sale` (`core.model.sale`) — `SaleId id`, `UserId cashierId` (the Cashier who started
+  it). No status, no lines, no version yet. Equal by id.
+- `SaleId` — a non-blank `String value`, short because a human types it back. The
+  model does not know how ids are minted: alphabet and length belong to the ids adapter.
+- `SaleOption` — enum of what an actor may do next at the checkout, one constant per
+  interaction of Process Sale: `START_NEW_SALE` so far.
+- `UserId` (`core.model.user`) — non-blank `String value`; for the in-memory users, the
+  user name.
+- `DomainValidation` / `InvalidDomainObjectError` (`core.model`) — the checks of the
+  validating constructors and the one error they raise.
+
+Model classes use Lombok: `@Value` with an explicit validating constructor for value
+objects; `@Getter`, `@FieldDefaults`, `@EqualsAndHashCode(onlyExplicitlyIncluded = true)`
+and `@Builder` on the validating constructor for an entity.
 
 ## Use case inventory
 
-- `welcome` — `userVisitsWelcomePage`: presents the welcome page. Minimal: it exists to
-  exercise the presentation infrastructure and carries no actor assertion yet.
-
-Process Sale interactions are to be cut during the design session.
+- `welcome` — `userVisitsWelcomePage`: presents the welcome page. Open to anyone, no
+  actor assertion; the page links to the checkout.
+- `checkout` — `ProcessSaleUseCase`, Larman's UC1. Actor of every interaction so far:
+  Cashier.
+  - `cashierVisitsCheckout` (the precondition of UC1): loads the sales the Cashier has
+    started and presents the checkout with the options `{START_NEW_SALE}`.
+  - `cashierStartsNewSale` (step 2): mints a sale id, builds the sale, saves it in
+    one transaction block, presents it with an empty set of options.
+  - Outcome shared by both: `presentErrorIfUserIsNotCashier`.
 
 ## Infrastructure adapters
 
-- `infrastructure.adapter.web` — the only adapter family so far (driving side and
-  presenters). See §Presentation infrastructure.
+- `infrastructure.adapter.web` — driving side and presenters. See §Presentation
+  infrastructure.
+- `infrastructure.adapter.persistence` — `PostgresPersistenceAdapter`, the single
+  gateway. See §Persistence specifics.
+- `infrastructure.adapter.ids` — `JNanoIdsAdapter`: a NanoID of 6 characters over the
+  alphabet `23456789ABCDEFGHJKLMNPQRSTUVWXYZ` (no 0, O, 1, I), from
+  `NanoIdUtils.randomNanoId` with its default `SecureRandom`. No prefix, no database.
+- `infrastructure.adapter.transaction` — `SpringTransactionAdapter`: a
+  `TransactionTemplate`; it wraps `TransactionException` only, what the action throws
+  leaves as itself.
+- `infrastructure.adapter.security` — `SpringSecurityAdapter`: reads the
+  `SecurityContextHolder`. See §Security specifics.
+
+Driven adapters are `@Component`s; none depends on another (`ArchitectureTest`).
 
 ## Persistence specifics
 
-The database is PostgreSQL; its schema is owned by Flyway. There is no persistence
-adapter, no port and no table yet.
+The database is PostgreSQL; its schema is owned by Flyway.
+
+- **Schema** — `V1.0__sale.sql`: table
+  `sale (id varchar(20) primary key, cashier_id varchar(100) not null)`, indexed on
+  `cashier_id`.
+- **Gateway** — `PersistenceGatewayOutputPort`: `saveNewSale(Sale)`,
+  `findSalesOfCashier(UserId)` (in the order of the ids). The adapter holds the Spring Data
+  JDBC repository, `JdbcAggregateOperations` and the MapStruct `DbMapper`
+  (`componentModel = spring`), and wraps `DataAccessException` (on reads also
+  `InvalidDomainObjectError`) into `PersistenceOperationsError`.
+- **New aggregates are inserted explicitly** — `saveNewSale` calls
+  `JdbcAggregateOperations.insert`: the id is assigned before the save, so a
+  repository's `save()` would take the sale for an existing one. An id already taken
+  fails on the primary key and leaves as `PersistenceOperationsError`.
+- **`*DbEntity`** — Lombok `@Value` with `@Table` and `@Id`; `DbMapper` converts through
+  the all-arguments constructor on one side and the model's builder on the other, with
+  `default` methods for the value objects.
 
 - **Development database** — `docker-compose.yaml`, service `db`, container
   `posclean-db`, image `postgres:15.12`, database `poscleandb`, user `postgres`, host
@@ -44,18 +91,36 @@ adapter, no port and no table yet.
   volume is empty: a change to the script needs the volume recreated.
 - **MCP** — `.mcp.json` declares the `postgres` server with that role.
 - **Flyway** — auto-configured by `spring-boot-starter-flyway` and migrating at startup
-  from `classpath:db/migration`. The directory does not exist yet, so Flyway logs
-  `No migrations found` at WARN and applies nothing.
-- **Not declared yet** — Spring Data JDBC, MapStruct, a transaction port.
+  from `classpath:db/migration`. Versions are `V<major>.<minor>`: a new slice takes a new
+  major number.
 
 ## Security specifics
 
 `SecurityConfig` declares the filter chain: `/` and `/webjars/**` are `permitAll`, any
-other request requires authentication, with Spring Security's default login form. No
-`UserDetailsService` is declared, so Boot still creates its single generated user (name
-`user`, password printed at startup). Decided, not yet written: in-memory user details
-for two users, one `Cashier` and one `Manager`. UC1's precondition is "Cashier is
-identified and authenticated".
+other request requires authentication, with Spring Security's default login form (and
+its default `/logout` page). It also declares the two in-memory users, `cashier` (role
+`CASHIER`) and `manager` (role `MANAGER`), each with its name as password.
+
+The filter chain decides authentication only. The actor of an interaction is asserted
+in the use case, through `SecurityOperationsOutputPort`:
+
+- primitives implemented by the adapter: `userUniqueId()`, `hasRole(String)`; both raise
+  `AuthenticationRequiredError` without an authenticated user;
+- assertions written as default methods: `assertThatUserIsCashier()`, which raises
+  `InsufficientPrivilegesError`.
+
+Recipe — the actor checkpoint, first statement of an interaction:
+
+```java
+try {
+    securityOps.assertThatUserIsCashier();
+} catch (InsufficientPrivilegesError e) {
+    presenter.presentErrorIfUserIsNotCashier();
+    return;
+}
+```
+
+The refusal is rendered as `checkout/not-cashier` with status 403.
 
 ## Presentation infrastructure
 
@@ -112,6 +177,24 @@ with one `render(...)`, add the template under `templates/<summarygoal>/`.
 - The response carries the controls for every option the actor has next (HATEOAS); the
   set of controls is decided by the use case and handed to the presenter.
 - No client-side logic: no JavaScript holding domain, validation or workflow rules.
+- UI strings are hard-coded English in the templates; there are no message keys.
+
+Options to controls:
+
+- A `present*` method which leaves the actor at the checkout takes a `Set<SaleOption>`.
+  The presenter puts the names of its constants in the model as `options`.
+- A template shows the control of an option under
+  `th:if="${options.contains('START_NEW_SALE')}"`, and shows no control otherwise.
+  `ProcessSaleIT` renders the checkout with an empty set and asserts that the page has
+  no `<form` and no `hx-` attribute.
+- A control is a `<form th:action=... method="post">` (which gives it the CSRF token)
+  carrying `th:attr="hx-post=@{...}"`, `hx-target` and `hx-swap`. URLs are written in
+  templates and controller mappings only.
+- `checkout/checkout` is the page; the outcome of an interaction started from it is a
+  fragment (`checkout/sale :: sale`) swapped into `#register`.
+- htmx 4: an attribute is inherited by child elements only when written with
+  `:inherited`, and every response except 204 and 304 is swapped, error statuses
+  included.
 
 Static assets come from WebJars, referenced without a version through `th:href` /
 `th:src`: `@{/webjars/bootstrap/css/bootstrap.min.css}`,
@@ -135,6 +218,20 @@ Static assets come from WebJars, referenced without a version through `th:href` 
   directly, with templates under `src/test/resources/templates/test/`.
 - `OneWayFlowIT` runs with `@WithMockUser`: its probe URLs are not open.
 - There is no bare context-load test; the `@SpringBootTest` classes cover startup.
+- **Use case tests** — Mockito mocks of every port, the use case built by
+  `@InjectMocks`. `TransactionPortStubs.runActionsInline(txOps)` (in
+  `src/test/java/.../core/usecase/`) makes the mocked transaction port run its action
+  inline, so a test sees what follows the block. Every interaction which writes has a
+  test with a fault inside the block and asserts that only `presentError` is called.
+  A refused actor is stubbed with `doThrow(...).when(securityOps).assertThatUserIsCashier()`.
+- **Rows left by integration tests** — the container is shared by the whole run.
+  `PostgresPersistenceAdapterIT` is `@Transactional` and rolls back. The tests which
+  must commit (`SpringTransactionAdapterIT`, `ProcessSaleIT`) each use a cashier name of
+  their own, so no test reads another's sales.
+- **Signing in from MockMvc** — `.with(user("some-cashier").roles("CASHIER"))`, and
+  `.with(csrf())` on a `POST`. `SecurityConfigIT` is where the real users sign in.
+- `ProcessSaleIT` registers a test-only `@WebController` which drives
+  `ProcessSalePresenter` directly, for a set of options no interaction produces.
 - After renaming or deleting a test class, build with `clean`: the old `.class` stays
   in `target/test-classes` and still runs.
 
@@ -153,6 +250,9 @@ Static assets come from WebJars, referenced without a version through `th:href` 
 | Flyway auto-configuration, JDBC, HikariCP | `spring-boot-starter-flyway` | Boot-managed |
 | Flyway's PostgreSQL module | `org.flywaydb:flyway-database-postgresql` | Boot-managed |
 | JDBC driver | `org.postgresql:postgresql` (runtime) | Boot-managed |
+| Spring Data JDBC | `spring-boot-starter-data-jdbc` | Boot-managed |
+| Model ↔ database entity mapping | `org.mapstruct:mapstruct` | `${mapstruct.version}` 1.6.3 |
+| Identifiers | `com.aventrix.jnanoid:jnanoid` | `${jnanoid.version}` 2.0.0 |
 | Test slices | `spring-boot-starter-test`, `-webmvc-test`, `-security-test` | Boot-managed |
 | PostgreSQL container for `*IT` | `org.testcontainers:testcontainers-postgresql`, `spring-boot-testcontainers` | Boot-managed |
 | Architecture tests | `com.tngtech.archunit:archunit-junit5` | `${archunit.version}` 1.5.1 |
@@ -169,8 +269,19 @@ Notes:
 - `maven-failsafe-plugin` is declared with the `integration-test` and `verify` goals;
   its version is Boot-managed.
 - The `maven-compiler-plugin` block redeclares `default-compile` / `default-testCompile`
-  only to set the Lombok annotation-processor path (Spring Initializr output).
+  to set the annotation-processor path. For `default-compile` the order is Lombok,
+  `lombok-mapstruct-binding` (0.2.0), `mapstruct-processor`: the binding is what lets
+  MapStruct see Lombok's builders and constructors.
 
 ## Non-obvious conventions
 
-None recorded yet.
+- **An option exists once its interaction does.** `SaleOption` gains a constant in the
+  change which adds the interaction, never before; an outcome whose next steps are not
+  written yet carries an empty set.
+- **The transaction port has what a use case has needed**: one method,
+  `doInTransaction(Runnable)`. A result-returning or lock-aware block is added by the
+  interaction which first needs it.
+- **Port errors** are `RuntimeException`s named `<Port>OperationsError`, with a
+  `(message, cause)` constructor; a port whose adapter cannot fail (ids) has none.
+  `SecurityError` is the exception to the naming: a refusal, not a fault of the port.
+- **Ids in test fixtures** look like minted ones: six characters such as `7K3QWD`.

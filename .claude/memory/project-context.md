@@ -32,14 +32,16 @@ htmx + Thymeleaf UI. Tutorial/showcase, not production.
 | Web | Spring MVC (`spring-boot-starter-webmvc`), Thymeleaf |
 | htmx | 4.0.2 (WebJar) + `htmx-spring-boot-thymeleaf` 6.0.1 |
 | Styling | Bootstrap 5.3.8 (WebJar, `webjars-locator-lite` for version-less URLs) |
-| Security | Spring Security + `thymeleaf-extras-springsecurity6` |
+| Security | Spring Security, form login, two in-memory users; `thymeleaf-extras-springsecurity6` |
 | Lombok | Boot-managed, annotation processor configured |
 | Tests | JUnit 5, `spring-boot-starter-webmvc-test`, `-security-test`, ArchUnit 1.5.1, Testcontainers (PostgreSQL) for `*IT` |
 | Database | PostgreSQL 15.12 from `docker-compose.yaml` (host port **5433**, database `poscleandb`) |
-| Schema | Flyway (`spring-boot-starter-flyway`), `src/main/resources/db/migration` — no migration yet |
-| Persistence adapter | none yet; Spring Data JDBC + MapStruct come with the first persisted aggregate |
+| Schema | Flyway (`spring-boot-starter-flyway`), `src/main/resources/db/migration` (`V1.0__sale.sql`) |
+| Persistence adapter | Spring Data JDBC (`spring-boot-starter-data-jdbc`) + MapStruct 1.6.3 |
+| Identifiers | JNanoID 2.0.0 (`com.aventrix.jnanoid:jnanoid`): short random strings |
 
 `/` and `/webjars/**` are open; every other URL requires login (see extended §Security).
+Which actor may perform an interaction is asserted in the use case.
 
 ## Package structure
 
@@ -47,14 +49,26 @@ Root package `com.github.posclean` (holds `PosCleanApplication`).
 
 | Package | Content |
 |---|---|
+| `core.model` | `InvalidDomainObjectError`, `DomainValidation` |
+| `core.model.sale` | `Sale`, `SaleId`, `SaleOption` |
+| `core.model.user` | `UserId` |
 | `core.port` | `ErrorHandlingPresenterOutputPort` |
+| `core.port.security` | `SecurityOperationsOutputPort`, `SecurityError` and its two subtypes |
+| `core.port.persistence` | `PersistenceGatewayOutputPort`, `PersistenceOperationsError` |
+| `core.port.ids` | `IdsOperationsOutputPort` |
+| `core.port.transaction` | `TransactionOperationsOutputPort`, `TransactionOperationsError` |
 | `core.usecase.welcome` | `WelcomeInputPort`, `WelcomeUseCase`, `WelcomePresenterOutputPort` |
-| `infrastructure.config` | `UseCaseConfig` (composition root), `SecurityConfig` |
+| `core.usecase.checkout` | `ProcessSaleInputPort`, `ProcessSaleUseCase`, `ProcessSalePresenterOutputPort` |
+| `infrastructure.config` | `UseCaseConfig` (composition root), `SecurityConfig` (filter chain, users) |
 | `infrastructure.adapter.web` | `@WebController`, `ViewRenderer`, `AbstractWebPresenter` |
 | `infrastructure.adapter.web.welcome` | `WelcomeController`, `WelcomePresenter` |
+| `infrastructure.adapter.web.checkout` | `ProcessSaleController`, `ProcessSalePresenter` |
+| `infrastructure.adapter.persistence` | `PostgresPersistenceAdapter`, `DbMapper`, `SaleDbEntity`, `SaleDbEntityRepository` |
+| `infrastructure.adapter.ids` | `JNanoIdsAdapter` |
+| `infrastructure.adapter.transaction` | `SpringTransactionAdapter` |
+| `infrastructure.adapter.security` | `SpringSecurityAdapter` |
 
 Templates: `src/main/resources/templates/<summarygoal>/`, shared ones in `common/`.
-No `core.model` yet.
 
 ## Entry points
 
@@ -62,9 +76,14 @@ No `core.model` yet.
 - `src/main/resources/application.properties`: application name, the datasource of the
   docker-compose database, one Thymeleaf setting.
 - `GET /` → `WelcomeController` → `WelcomeUseCase` → `WelcomePresenter` → `welcome/home`.
-- Unit tests (`test` phase, no Docker): `ArchitectureTest` (ArchUnit), `WelcomeUseCaseTest`.
+- `GET /checkout` and `POST /sales` → `ProcessSaleController` → `ProcessSaleUseCase` →
+  `ProcessSalePresenter` → `checkout/checkout`, `checkout/sale`.
+- Unit tests (`test` phase, no Docker): `ArchitectureTest` (ArchUnit), one `*UseCaseTest`
+  per use case, `SaleTest`, `SpringSecurityAdapterTest`, `JNanoIdsAdapterTest`.
 - Integration tests (`verify` phase, application context + PostgreSQL container):
-  `OneWayFlowIT` (rendering through MockMvc), `SecurityConfigIT`, `PersistenceSetupIT`.
+  `OneWayFlowIT` (rendering through MockMvc), `SecurityConfigIT`, `PersistenceSetupIT`,
+  `ProcessSaleIT` (HTTP to database and back), one `*AdapterIT` per database-backed
+  adapter.
 
 ## Run and test
 
@@ -89,12 +108,14 @@ No `core.model` yet.
 
 | Actor | Role in UC1 | Authentication |
 |---|---|---|
-| `Cashier` | primary actor | Spring Security, in-memory user details (not configured yet) |
-| `Manager` | performs override operations | Spring Security, in-memory user details (not configured yet) |
+| `Cashier` | primary actor | in-memory user `cashier`, role `CASHIER` |
+| `Manager` | performs override operations | in-memory user `manager`, role `MANAGER` |
+
+Each demo user's password is its name.
 
 ## Use case index
 
 | Use case | Status |
 |---|---|
-| `welcome` — `userVisitsWelcomePage`, one Bootstrap page | implemented, minimal (no actor assertion yet) |
-| Process Sale (Larman UC1) | to be designed — see `uc1-process-sale.md` |
+| `welcome` — `userVisitsWelcomePage`, one Bootstrap page | implemented; open to anyone, links to the checkout |
+| `checkout` — Process Sale (Larman UC1) | two interactions of about 25: `cashierVisitsCheckout`, `cashierStartsNewSale`. Requirements in `uc1-process-sale.md`, the agreed cut in `design-notes.md` §Cut of UC1 into interactions |
