@@ -61,8 +61,8 @@ required. The exact invocation on this workstation is in the untracked
 
 - Git repository, **public** on GitHub. Tracked files carry nothing machine-specific or
   institutional (see `.claude/CLAUDE.md` §Notes).
-- Only `main` exists, with no commit and no remote yet. The branch model is undecided —
-  see `design-notes.md` §Open threads.
+- Remote `origin` is `github.com/gushakov/pos-clean`. Branches: `main` and `dev`; work
+  happens on `claude/<issue>_*` branches cut from `dev`, with pull requests against `dev`.
 - `petstore-clean` is an earlier Clean DDD + htmx + Thymeleaf demo by the same author
   (Boot 3.5, htmx 2).
 

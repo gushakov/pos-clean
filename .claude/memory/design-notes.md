@@ -57,9 +57,6 @@ presentation; this project is where those conventions get worked out.
   and `*b` requires state recoverable from any step.
 - **External systems.** Accounting, Inventory, tax calculator and Payment Authorization
   Service are driven ports; whether they get stub adapters only is undecided.
-- **Git.** The repository is initialised on `main` with no commit and no remote. The
-  branch model (`dev` + `claude/<issue>_*`, or something lighter for a public demo) is
-  undecided.
 
 ## Comparisons to reference projects
 
