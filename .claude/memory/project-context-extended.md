@@ -58,26 +58,39 @@ and `@Builder` on the validating constructor for an entity.
     `REQUEST_RECOVERY` when there is at least one sale.
   - `cashierStartsNewSale` (step 2): mints a sale id, builds the sale, saves it in
     one transaction block, presents it with `{ENTER_ITEM}`.
-  - `cashierRequestsRecovery(saleId)` (extension `*b`): loads the sale by its id,
-    asserts that the Cashier started it, presents it with `{ENTER_ITEM}`.
+  - `cashierRequestsRecovery(saleId)` (extension `*b`): the subcase, then the sale is
+    presented with `{ENTER_ITEM}`. It is the subcase plus one presentation.
   - `cashierEntersItem(saleId, itemId, quantity)` (steps 3–4, extensions 3a and 3b),
-    all three arguments as strings: loads the sale and asserts its Cashier as recovery
-    does, builds `ItemId` and `Quantity`, asks the catalog port, records a line with
+    all three arguments as strings: the subcase, then it
+    builds `ItemId` and `Quantity`, asks the catalog port, records a line with
     the catalog's description and price, saves the sale in one transaction block,
     presents it with `{ENTER_ITEM}`. Outcomes of its own, both handed the sale as it is
     stored and the same options: `presentErrorIfItemEntryIsMalformed` (what was typed
     makes no item id with a quantity; nothing is looked up) and
     `presentErrorIfItemIsNotFound` (3a). A lost version check is not a named outcome:
     `OptimisticLockingError` reaches `presentError` as itself.
-  - Outcomes shared by the interactions which load a sale: `presentErrorIfSaleIsNotFound`
-    (also for a string which is no id) and `presentErrorIfSaleBelongsToAnotherCashier`,
-    which is handed the id and not the sale.
-  - Outcome shared by all: `presentErrorIfUserIsNotCashier`.
+  - The interactions which act on no sale (`cashierVisitsCheckout`,
+    `cashierStartsNewSale`) assert the actor themselves and present
+    `presentErrorIfUserIsNotCashier`. The others open with the subcase and present no
+    refusal of their own.
   - `ProcessSaleOption` — enum of what an actor may do next at the checkout, one
     constant per interaction reached through a control: `START_NEW_SALE`,
     `REQUEST_RECOVERY`, `ENTER_ITEM`. It lives in the use case package, next to the
     presenter port. A sale offers `ENTER_ITEM` whatever its state; each interaction
     states the set inline.
+- `continuesale` — `ContinueSaleSubcase`, a guarded prologue (`subcases.md` §Mixed /
+  guarded-prologue subcase), composed by `ProcessSaleUseCase` as a field.
+  - `Sale cashierContinuesSale(String saleId)`: asserts that the user is a Cashier,
+    builds the `SaleId`, loads the sale, asserts that the Cashier started it, and
+    returns the sale without presenting.
+  - On a refusal it presents through `ContinueSalePresenterOutputPort` and throws
+    `SubcaseAlreadyPresented`: `presentErrorIfUserIsNotCashier`,
+    `presentErrorIfSaleIsNotFound` (also for a string which is no id),
+    `presentErrorIfSaleBelongsToAnotherCashier` (handed the id and not the sale).
+  - It has no catch-all and its port extends nothing: a fault leaves as itself and is
+    presented by the calling interaction's `presentError`.
+  - It does not check the option the Cashier is taking: options are the vocabulary of
+    the use case which calls.
 
 ## Infrastructure adapters
 
@@ -167,7 +180,7 @@ in the use case, through `SecurityOperationsOutputPort`:
   the load, which raises `SaleBelongsToAnotherCashierError`. Each is caught at the
   assertion and presented as a named outcome.
 
-Recipe — the actor checkpoint, first statement of an interaction:
+Recipe — the actor checkpoint, first statement of an interaction which acts on no sale:
 
 ```java
 try {
@@ -175,6 +188,20 @@ try {
 } catch (InsufficientPrivilegesError e) {
     presenter.presentErrorIfUserIsNotCashier();
     return;
+}
+```
+
+Recipe — an interaction which acts on a sale. The subcase call is its first statement
+and holds the actor checkpoint; the marker is caught ahead of the catch-all:
+
+```java
+try {
+    Sale sale = continueSale.cashierContinuesSale(saleIdArg);
+    // ... the interaction's own steps, then one presentation
+} catch (SubcaseAlreadyPresented e) {
+    // the actor has been shown the refusal: nothing is left to present
+} catch (Exception e) {
+    presenter.presentError(e);
 }
 ```
 
@@ -198,7 +225,14 @@ is returned to Spring Web MVC to render.
   case. One handler method, one interaction.
 - **Presenter** — a singleton `@Component` extending `AbstractWebPresenter` and
   implementing the use case's presenter port. It inherits `presentError(Exception)` and
-  the `render(...)` methods. A presenter is stateless.
+  the `render(...)` methods. A presenter is stateless. It implements one port per
+  artifact which presents through it: `ProcessSalePresenter` implements
+  `ProcessSalePresenterOutputPort` and `ContinueSalePresenterOutputPort`. Ports are
+  flat: neither extends the other, and `presentErrorIfUserIsNotCashier` is declared by
+  both.
+- **Composition root** — `UseCaseConfig.processSaleUseCase` takes the presenter by its
+  class, `ProcessSalePresenter`, and passes the one instance to the use case and to the
+  subcase, which it builds with `new` (a subcase is no bean).
 - **`ViewRenderer`** — writes the response. It resolves views with Boot's
   `ThymeleafViewResolver` and renders them through Spring's `FragmentsRendering`
   (`resolveNestedViews`, then `render`), so templates get the same context as with a
@@ -332,6 +366,15 @@ Static assets come from WebJars, referenced without a version through `th:href` 
   A mocked security port does not run its default methods: the assertions themselves
   are tested through the adapter, in `SpringSecurityAdapterTest`, and a use case test
   verifies that the assertion was called before the presentation.
+- **Subcase tests** — `ContinueSaleSubcaseTest` covers both exits: the sale returned
+  with `verifyNoInteractions(presenter)`, and each refusal with its `present*` call
+  and `SubcaseAlreadyPresented` thrown. `ProcessSaleUseCaseTest` mocks the subcase: a
+  loaded sale is `when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(sale)`,
+  and each interaction on a sale has one test where the subcase throws the marker
+  (nothing more is presented) and one where it throws a fault (`presentError` only).
+- **Architecture rules for subcases** — `ArchitectureTest`: the slices rule ignores a
+  dependency whose target resides in a package holding a class named `*Subcase`, and a
+  class so named must reside under `core.usecase`.
 - **Rows left by integration tests** — the container is shared by the whole run.
   `PostgresPersistenceAdapterIT` is `@Transactional` and rolls back. The tests which
   must commit (`SpringTransactionAdapterIT`, `ProcessSaleIT`) each use a cashier name of
@@ -401,3 +444,7 @@ Notes:
   `(message, cause)` constructor; a port whose adapter cannot fail (ids) has none.
   `SecurityError` is the exception to the naming: a refusal, not a fault of the port.
 - **Ids in test fixtures** look like minted ones: six characters such as `7K3QWD`.
+- **The `*Subcase` suffix is load-bearing.** A package under `core.usecase` is a
+  subcase's when it holds a class so named; nothing else carries the suffix. A subcase
+  is named for what the actor does (`ContinueSale`, `cashierContinuesSale`), with
+  Larman's verb where he gives one.

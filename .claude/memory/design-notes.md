@@ -398,11 +398,54 @@ Decided while writing it:
 - **No validation attribute on the inputs.** `required` or `min="1"` would state the
   rule of the malformed entry a second time, in the browser, which is the duplication
   this project exists to avoid, and would make that outcome unreachable from the page.
-- **The prologue is written twice.** Actor, sale id, load and ownership are the same
-  statements in `cashierRequestsRecovery` and `cashierEntersItem`. They were left
-  inline: each is a checkpoint which presents and returns, and a helper which presents
-  hides an outcome of the interaction. To look at again when a third interaction
-  repeats it (the subcase thread).
+- **The prologue was written twice**, and left inline: actor, sale id, load and
+  ownership were the same statements in `cashierRequestsRecovery` and
+  `cashierEntersItem`; each is a checkpoint which presents and returns, and a helper
+  which presents hides an outcome of the interaction. Looked at again before the third
+  interaction: see §Why the prologue is a subcase.
+
+## Why the prologue is a subcase
+
+Decided on 2026-12-15, ahead of `cashierEndsItemEntry`, which would have been the third
+copy. What exists is in `project-context-extended.md` §Use case inventory.
+
+- **A subcase and not a silent helper.** The cheaper form was proposed first: a private
+  method which returns the sale or throws, with the three checkpoints which present
+  left in each interaction. It answers the objection of the earlier note (a helper
+  which presents hides an outcome) but keeps three identical `catch`-and-present
+  blocks per interaction, some twenty times over. The guarded-prologue subcase is the
+  form the methodology has for a shared opening whose failures are presented outcomes,
+  and this is a demo: the full form is what it should show. The outcome is not hidden
+  either: the call names it, and the refusals have a port of their own.
+- **The name is the actor's step, in Larman's words.** Extension 1a, step 3: "Cashier
+  continues with sale". Every request after the first is the Cashier coming back to a
+  sale with nothing but its id. Rejected: `SaleUnderway` (Larman's contract
+  precondition, "there is a sale underway", word for word, but no actor verb, and
+  "underway" promises a check of the state which the subcase does not make);
+  `RecoverSale` (it shadows the interaction which calls it); `LoadSale`, `ResolveSale`
+  (gateway vocabulary, and they drop the ownership rule). The name reads slightly off
+  for a sale which is over (asking for the receipt again); accepted.
+- **It is what Larman keeps in a field.** His precondition "there is a sale underway"
+  is `Register.currentSale`, conversational state of the controller (cited from memory,
+  ch. 11 and 20, not in the linked PDF). With the sale in the database the same
+  precondition is a load and two assertions, on every request.
+- **The actor assertion is inside.** A user who is no Cashier must be told so whatever
+  the id names, so the role comes before the load, and a subcase which relied on its
+  caller for that would be wrong the day a caller forgot. The cost: "not a cashier" is
+  declared by two ports, because the two interactions which act on no sale present it
+  themselves. One presenter method serves both.
+- **The option guard stays outside.** Options are the vocabulary of the use case which
+  calls; a subcase may not depend on its caller (the slices rule ignores the inbound
+  direction only); recovery has no option to check; another use case over the same
+  sales would guard with its own enum.
+- **The subcase's port is exactly the three refusal pages**, the ones rendered with the
+  `HX-*` headers. The cut found a seam which the presenter already had.
+- **`cashierRequestsRecovery` turned out to be the subcase plus one presentation**,
+  which is what §Why a sale has a URL of its own said of it before the subcase existed.
+- **The presenter is injected by its class in the composition root.** Two parameters
+  typed by the two ports would both resolve to the same singleton today, and stop doing
+  so silently when a second presenter implements the subcase's port. One parameter
+  passed to both constructors makes "the same instance" a fact the compiler checks.
 
 ## Why a refusal says itself that it is a page
 
@@ -469,7 +512,13 @@ lock-aware block included. Behaviour reached the model exactly where the notes s
 would (`recordLine`, the two totals), and the use case body is checkpoints and one
 builder call. The first boundary object (`CatalogItem`) cost nothing: it stops at the
 use case because the line is what is presented. What did not come out clean is the
-prologue repeated across interactions which load a sale (§Agreed for item entry).
+prologue repeated across interactions which load a sale (§Agreed for item entry); it
+became a subcase before the third copy (§Why the prologue is a subcase).
+
+After `ContinueSaleSubcase`: the guarded-prologue shape fits a single use case class as
+it fits several use cases, and the extraction changed no behaviour. The parent's test
+lost ten cases (five per interaction) for two each, and the four branches of the
+prologue are tested once.
 
 ### Is UC1 a good exercise for Clean DDD? (assessment of 2026-12-14)
 
@@ -541,8 +590,8 @@ result to write about.
   proposed in §Cut of UC1 into interactions, and Larman's variation `*a` (an
   authorization code typed on the keyboard) supports it. Open: the name
   `managerAuthorizesOverride` says Manager while the session's principal is the
-  Cashier, and whether the shared guard is a subcase (`subcases.md` is not in the
-  project's module list yet).
+  Cashier, and whether the shared guard is a second subcase, composed beside
+  `ContinueSaleSubcase` and not nested under it.
 - **Customer steps with two actors.** 7b-1 (Customer enters credit account information)
   and 7b-8 (Customer signs) have no system actor here. Proposed: the Cashier keys the
   account, and the signature is on paper. Larman's p. 72 allows both (variations 7a and
