@@ -12,10 +12,12 @@ htmx + Thymeleaf UI. Public showcase hosted on GitHub, not a production applicat
 - @~/.claude/methodology/persistence-and-transactions.md
 - @~/.claude/methodology/security.md
 - @~/.claude/methodology/testing.md
+- @~/.claude/methodology/subcases.md
 - @~/.claude/methodology/session-wrap-up.md
 
-`security.md` is an addition to the `clean-ddd-core-only` template: the project
-authenticates `Cashier` and `Manager` with Spring Security.
+Two additions to the `clean-ddd-core-only` template: `security.md`, since the project
+authenticates `Cashier` and `Manager` with Spring Security, and the opt-in `subcases.md`,
+since the interactions on a sale open with `ContinueSaleSubcase`.
 
 ## Project-specific context
 

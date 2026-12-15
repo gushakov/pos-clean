@@ -12,9 +12,10 @@ import com.github.posclean.core.port.catalog.CatalogOperationsOutputPort;
 import com.github.posclean.core.port.ids.IdsOperationsOutputPort;
 import com.github.posclean.core.port.persistence.PersistenceGatewayOutputPort;
 import com.github.posclean.core.port.security.InsufficientPrivilegesError;
-import com.github.posclean.core.port.security.SaleBelongsToAnotherCashierError;
 import com.github.posclean.core.port.security.SecurityOperationsOutputPort;
 import com.github.posclean.core.port.transaction.TransactionOperationsOutputPort;
+import com.github.posclean.core.usecase.SubcaseAlreadyPresented;
+import com.github.posclean.core.usecase.continuesale.ContinueSaleSubcase;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
@@ -30,6 +31,7 @@ import static com.github.posclean.core.usecase.checkout.ProcessSaleOption.*;
 public class ProcessSaleUseCase implements ProcessSaleInputPort {
 
     ProcessSalePresenterOutputPort presenter;
+    ContinueSaleSubcase continueSale;
     SecurityOperationsOutputPort securityOps;
     PersistenceGatewayOutputPort gatewayOps;
     CatalogOperationsOutputPort catalogOps;
@@ -98,41 +100,15 @@ public class ProcessSaleUseCase implements ProcessSaleInputPort {
     public void cashierRequestsRecovery(String saleIdArg) {
         try {
 
-            // actor: Cashier
-            try {
-                securityOps.assertThatUserIsCashier();
-            } catch (InsufficientPrivilegesError e) {
-                presenter.presentErrorIfUserIsNotCashier();
-                return;
-            }
-
-            SaleId saleId;
-            try {
-                saleId = new SaleId(saleIdArg);
-            } catch (InvalidDomainObjectError e) {
-                // what is not an id names no sale
-                presenter.presentErrorIfSaleIsNotFound(saleIdArg);
-                return;
-            }
-
-            Optional<Sale> saleOpt = gatewayOps.findSale(saleId);
-            if (saleOpt.isEmpty()) {
-                presenter.presentErrorIfSaleIsNotFound(saleIdArg);
-                return;
-            }
-            Sale sale = saleOpt.get();
-
-            // a sale in progress belongs to the Cashier who started it
-            try {
-                securityOps.assertThatUserIsCashierOfSale(sale);
-            } catch (SaleBelongsToAnotherCashierError e) {
-                presenter.presentErrorIfSaleBelongsToAnotherCashier(saleId);
-                return;
-            }
+            // actor: Cashier, who continues with a sale of their own; a refusal is
+            // presented by the subcase
+            Sale sale = continueSale.cashierContinuesSale(saleIdArg);
 
             // a sale offers one step so far, whatever its state
             presenter.presentSuccessfulRecovery(sale, Set.of(ENTER_ITEM));
 
+        } catch (SubcaseAlreadyPresented e) {
+            // the actor has been shown the refusal: nothing is left to present
         } catch (Exception e) {
             presenter.presentError(e);
         }
@@ -142,37 +118,9 @@ public class ProcessSaleUseCase implements ProcessSaleInputPort {
     public void cashierEntersItem(String saleIdArg, String itemIdArg, String quantityArg) {
         try {
 
-            // actor: Cashier
-            try {
-                securityOps.assertThatUserIsCashier();
-            } catch (InsufficientPrivilegesError e) {
-                presenter.presentErrorIfUserIsNotCashier();
-                return;
-            }
-
-            SaleId saleId;
-            try {
-                saleId = new SaleId(saleIdArg);
-            } catch (InvalidDomainObjectError e) {
-                // what is not an id names no sale
-                presenter.presentErrorIfSaleIsNotFound(saleIdArg);
-                return;
-            }
-
-            Optional<Sale> saleOpt = gatewayOps.findSale(saleId);
-            if (saleOpt.isEmpty()) {
-                presenter.presentErrorIfSaleIsNotFound(saleIdArg);
-                return;
-            }
-            Sale sale = saleOpt.get();
-
-            // a sale in progress belongs to the Cashier who started it
-            try {
-                securityOps.assertThatUserIsCashierOfSale(sale);
-            } catch (SaleBelongsToAnotherCashierError e) {
-                presenter.presentErrorIfSaleBelongsToAnotherCashier(saleId);
-                return;
-            }
+            // actor: Cashier, who continues with a sale of their own; a refusal is
+            // presented by the subcase
+            Sale sale = continueSale.cashierContinuesSale(saleIdArg);
 
             // a sale offers one step so far, whatever its state and whatever becomes of
             // this entry
@@ -212,6 +160,8 @@ public class ProcessSaleUseCase implements ProcessSaleInputPort {
 
             presenter.presentSuccessfulEntryOfItem(saleWithLine, options);
 
+        } catch (SubcaseAlreadyPresented e) {
+            // the actor has been shown the refusal: nothing is left to present
         } catch (Exception e) {
             presenter.presentError(e);
         }

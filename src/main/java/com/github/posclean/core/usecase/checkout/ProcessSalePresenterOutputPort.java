@@ -3,7 +3,6 @@ package com.github.posclean.core.usecase.checkout;
 import com.github.posclean.core.model.item.ItemId;
 import com.github.posclean.core.model.sale.Quantity;
 import com.github.posclean.core.model.sale.Sale;
-import com.github.posclean.core.model.sale.SaleId;
 import com.github.posclean.core.port.ErrorHandlingPresenterOutputPort;
 
 import java.util.List;
@@ -47,16 +46,10 @@ public interface ProcessSalePresenterOutputPort extends ErrorHandlingPresenterOu
     void presentErrorIfItemEntryIsMalformed(Sale sale, String itemId, String quantity,
                                             Set<ProcessSaleOption> options);
 
+    /**
+     * For the interactions which act on no sale yet. One which acts on a sale leaves this
+     * refusal, with the two about the sale itself, to the subcase it opens with.
+     */
     void presentErrorIfUserIsNotCashier();
-
-    /**
-     * @param saleId what was given as the id of a sale; it may not even be one
-     */
-    void presentErrorIfSaleIsNotFound(String saleId);
-
-    /**
-     * The sale itself is not handed over: it is not this Cashier's to see.
-     */
-    void presentErrorIfSaleBelongsToAnotherCashier(SaleId saleId);
 
 }

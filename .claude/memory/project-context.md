@@ -61,8 +61,10 @@ Root package `com.github.posclean` (holds `PosCleanApplication`).
 | `core.port.catalog` | `CatalogOperationsOutputPort`, `CatalogItem` (boundary object) |
 | `core.port.ids` | `IdsOperationsOutputPort` |
 | `core.port.transaction` | `TransactionOperationsOutputPort`, `TransactionOperationsError` |
+| `core.usecase` | `SubcaseAlreadyPresented` (the marker a subcase throws once it has presented) |
 | `core.usecase.welcome` | `WelcomeInputPort`, `WelcomeUseCase`, `WelcomePresenterOutputPort` |
 | `core.usecase.checkout` | `ProcessSaleInputPort`, `ProcessSaleUseCase`, `ProcessSalePresenterOutputPort`, `ProcessSaleOption` |
+| `core.usecase.continuesale` | subcase: `ContinueSaleSubcase`, `ContinueSalePresenterOutputPort` |
 | `infrastructure.config` | `UseCaseConfig` (composition root), `SecurityConfig` (filter chain, users) |
 | `infrastructure.adapter.web` | `@WebController`, `ViewRenderer`, `AbstractWebPresenter` |
 | `infrastructure.adapter.web.welcome` | `WelcomeController`, `WelcomePresenter` |
@@ -85,7 +87,8 @@ Templates: `src/main/resources/templates/<summarygoal>/`, shared ones in `common
   → `ProcessSaleController` → `ProcessSaleUseCase` → `ProcessSalePresenter` →
   `checkout/checkout`, `checkout/sale`, `checkout/sale-page`.
 - Unit tests (`test` phase, no Docker): `ArchitectureTest` (ArchUnit), one `*UseCaseTest`
-  per use case, `SaleTest`, `MoneyTest`, `SpringSecurityAdapterTest`,
+  per use case, one `*SubcaseTest` per subcase, `SaleTest`, `MoneyTest`,
+  `SpringSecurityAdapterTest`,
   `JNanoIdsAdapterTest`, `InMemoryCatalogAdapterTest`.
 - Integration tests (`verify` phase, application context + PostgreSQL container):
   `OneWayFlowIT` (rendering through MockMvc), `SecurityConfigIT`, `PersistenceSetupIT`,
@@ -126,3 +129,4 @@ Each demo user's password is its name.
 |---|---|
 | `welcome` — `userVisitsWelcomePage`, one Bootstrap page | implemented; open to anyone, links to the checkout |
 | `checkout` — Process Sale (Larman UC1) | four interactions of about 25: `cashierVisitsCheckout`, `cashierStartsNewSale`, `cashierRequestsRecovery`, `cashierEntersItem`. Requirements in `uc1-process-sale.md`, the agreed cut in `design-notes.md` §Cut of UC1 into interactions |
+| `continuesale` — subcase `cashierContinuesSale(saleId)` | implemented; the opening of every interaction of `checkout` which acts on an existing sale |

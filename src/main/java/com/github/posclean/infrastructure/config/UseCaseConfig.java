@@ -6,11 +6,13 @@ import com.github.posclean.core.port.persistence.PersistenceGatewayOutputPort;
 import com.github.posclean.core.port.security.SecurityOperationsOutputPort;
 import com.github.posclean.core.port.transaction.TransactionOperationsOutputPort;
 import com.github.posclean.core.usecase.checkout.ProcessSaleInputPort;
-import com.github.posclean.core.usecase.checkout.ProcessSalePresenterOutputPort;
 import com.github.posclean.core.usecase.checkout.ProcessSaleUseCase;
+import com.github.posclean.core.usecase.continuesale.ContinueSalePresenterOutputPort;
+import com.github.posclean.core.usecase.continuesale.ContinueSaleSubcase;
 import com.github.posclean.core.usecase.welcome.WelcomeInputPort;
 import com.github.posclean.core.usecase.welcome.WelcomePresenterOutputPort;
 import com.github.posclean.core.usecase.welcome.WelcomeUseCase;
+import com.github.posclean.infrastructure.adapter.web.checkout.ProcessSalePresenter;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -29,15 +31,31 @@ public class UseCaseConfig {
         return new WelcomeUseCase(presenter);
     }
 
+    /*
+        The presenter is asked for by its class and not by a port: the use case and the
+        subcase it composes must present through the same instance, and passing one
+        argument to both constructors lets the compiler check that the presenter
+        implements the port of each.
+     */
     @Bean
     @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
-    public ProcessSaleInputPort processSaleUseCase(ProcessSalePresenterOutputPort presenter,
+    public ProcessSaleInputPort processSaleUseCase(ProcessSalePresenter presenter,
                                                    SecurityOperationsOutputPort securityOps,
                                                    PersistenceGatewayOutputPort gatewayOps,
                                                    CatalogOperationsOutputPort catalogOps,
                                                    IdsOperationsOutputPort idsOps,
                                                    TransactionOperationsOutputPort txOps) {
-        return new ProcessSaleUseCase(presenter, securityOps, gatewayOps, catalogOps, idsOps, txOps);
+        return new ProcessSaleUseCase(presenter,
+                continueSaleSubcase(presenter, securityOps, gatewayOps),
+                securityOps, gatewayOps, catalogOps, idsOps, txOps);
+    }
+
+    // a subcase is no bean: it is built with the use case which composes it, and lives
+    // as long
+    private ContinueSaleSubcase continueSaleSubcase(ContinueSalePresenterOutputPort presenter,
+                                                    SecurityOperationsOutputPort securityOps,
+                                                    PersistenceGatewayOutputPort gatewayOps) {
+        return new ContinueSaleSubcase(presenter, securityOps, gatewayOps);
     }
 
 }

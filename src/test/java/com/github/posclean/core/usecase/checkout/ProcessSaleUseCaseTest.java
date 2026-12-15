@@ -14,10 +14,11 @@ import com.github.posclean.core.port.ids.IdsOperationsOutputPort;
 import com.github.posclean.core.port.persistence.PersistenceGatewayOutputPort;
 import com.github.posclean.core.port.persistence.PersistenceOperationsError;
 import com.github.posclean.core.port.security.InsufficientPrivilegesError;
-import com.github.posclean.core.port.security.SaleBelongsToAnotherCashierError;
 import com.github.posclean.core.port.security.SecurityOperationsOutputPort;
 import com.github.posclean.core.port.transaction.TransactionOperationsError;
 import com.github.posclean.core.port.transaction.TransactionOperationsOutputPort;
+import com.github.posclean.core.usecase.SubcaseAlreadyPresented;
+import com.github.posclean.core.usecase.continuesale.ContinueSaleSubcase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -50,6 +51,10 @@ class ProcessSaleUseCaseTest {
 
     @Mock
     ProcessSalePresenterOutputPort presenter;
+
+    // the opening of the interactions on a sale; its own branches are tested with it
+    @Mock
+    ContinueSaleSubcase continueSale;
 
     @Mock
     SecurityOperationsOutputPort securityOps;
@@ -189,64 +194,27 @@ class ProcessSaleUseCaseTest {
     @Test
     void cashierRequestsRecovery_presentsSaleOfCashierWithOptionToEnterItem() {
         Sale sale = saleOf(CASHIER);
-        when(gatewayOps.findSale(SALE_ID)).thenReturn(Optional.of(sale));
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(sale);
 
         useCase.cashierRequestsRecovery("7K3QWD");
 
-        // the sale is presented only once its ownership has been asserted
-        InOrder order = inOrder(securityOps, presenter);
-        order.verify(securityOps).assertThatUserIsCashierOfSale(sale);
-        order.verify(presenter).presentSuccessfulRecovery(sale, Set.of(ENTER_ITEM));
+        verify(presenter).presentSuccessfulRecovery(sale, Set.of(ENTER_ITEM));
         verifyNoMoreInteractions(presenter);
     }
 
     @Test
-    void cashierRequestsRecovery_userIsNotCashier_presentsRefusalAndLoadsNothing() {
-        userIsNotCashier();
+    void cashierRequestsRecovery_subcaseHasPresentedRefusal_presentsNothingMore() {
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenThrow(new SubcaseAlreadyPresented());
 
         useCase.cashierRequestsRecovery("7K3QWD");
 
-        verify(presenter).presentErrorIfUserIsNotCashier();
-        verifyNoMoreInteractions(presenter);
-        verifyNoInteractions(gatewayOps);
+        verifyNoInteractions(presenter);
     }
 
     @Test
-    void cashierRequestsRecovery_whatIsNotAnId_presentsSaleNotFoundAndLoadsNothing() {
-        useCase.cashierRequestsRecovery(" ");
-
-        verify(presenter).presentErrorIfSaleIsNotFound(" ");
-        verifyNoMoreInteractions(presenter);
-        verifyNoInteractions(gatewayOps);
-    }
-
-    @Test
-    void cashierRequestsRecovery_noSaleWithThatId_presentsSaleNotFound() {
-        when(gatewayOps.findSale(SALE_ID)).thenReturn(Optional.empty());
-
-        useCase.cashierRequestsRecovery("7K3QWD");
-
-        verify(presenter).presentErrorIfSaleIsNotFound("7K3QWD");
-        verifyNoMoreInteractions(presenter);
-    }
-
-    @Test
-    void cashierRequestsRecovery_saleOfAnotherCashier_presentsRefusalWithoutTheSale() {
-        Sale saleOfAnotherCashier = saleOf(new UserId("another-cashier"));
-        when(gatewayOps.findSale(SALE_ID)).thenReturn(Optional.of(saleOfAnotherCashier));
-        doThrow(new SaleBelongsToAnotherCashierError(SALE_ID))
-                .when(securityOps).assertThatUserIsCashierOfSale(saleOfAnotherCashier);
-
-        useCase.cashierRequestsRecovery("7K3QWD");
-
-        verify(presenter).presentErrorIfSaleBelongsToAnotherCashier(SALE_ID);
-        verifyNoMoreInteractions(presenter);
-    }
-
-    @Test
-    void cashierRequestsRecovery_storeFails_presentsOnlyTheError() {
+    void cashierRequestsRecovery_subcaseFails_presentsOnlyTheError() {
         PersistenceOperationsError fault = new PersistenceOperationsError("store is down", null);
-        when(gatewayOps.findSale(SALE_ID)).thenThrow(fault);
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenThrow(fault);
 
         useCase.cashierRequestsRecovery("7K3QWD");
 
@@ -259,7 +227,7 @@ class ProcessSaleUseCaseTest {
     @Test
     void cashierEntersItem_recordsLineWithWhatTheCatalogSaysThenPresentsTheSale() {
         Sale sale = saleOf(CASHIER);
-        when(gatewayOps.findSale(SALE_ID)).thenReturn(Optional.of(sale));
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(sale);
         when(catalogOps.findItem(TOFU_ID)).thenReturn(Optional.of(TOFU));
 
         useCase.cashierEntersItem("7K3QWD", "1001", "1");
@@ -276,10 +244,10 @@ class ProcessSaleUseCaseTest {
                 .build());
         assertThat(saved.total()).isEqualTo(money("2.50"));
 
-        // ownership is asserted before anything is written, and the write commits
+        // the subcase has answered before anything is written, and the write commits
         // before the outcome is presented
-        InOrder order = inOrder(securityOps, txOps, presenter);
-        order.verify(securityOps).assertThatUserIsCashierOfSale(sale);
+        InOrder order = inOrder(continueSale, txOps, presenter);
+        order.verify(continueSale).cashierContinuesSale("7K3QWD");
         order.verify(txOps).doInTransaction(any(Runnable.class));
         order.verify(presenter).presentSuccessfulEntryOfItem(saved, Set.of(ENTER_ITEM));
         verifyNoMoreInteractions(presenter);
@@ -287,7 +255,7 @@ class ProcessSaleUseCaseTest {
 
     @Test
     void cashierEntersItem_withQuantity_recordsOneLineOfThatQuantity() {
-        when(gatewayOps.findSale(SALE_ID)).thenReturn(Optional.of(saleOf(CASHIER)));
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(saleOf(CASHIER));
         when(catalogOps.findItem(TOFU_ID)).thenReturn(Optional.of(TOFU));
 
         useCase.cashierEntersItem("7K3QWD", "1001", "3");
@@ -303,7 +271,7 @@ class ProcessSaleUseCaseTest {
         SaleLine alreadyThere = SaleLine.builder().itemId(TOFU_ID).description("Tofu, 400 g")
                 .unitPrice(money("2.50")).quantity(new Quantity(1)).build();
         Sale sale = saleOf(CASHIER).recordLine(alreadyThere);
-        when(gatewayOps.findSale(SALE_ID)).thenReturn(Optional.of(sale));
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(sale);
         when(catalogOps.findItem(TOFU_ID)).thenReturn(Optional.of(TOFU));
 
         useCase.cashierEntersItem("7K3QWD", "1001", "1");
@@ -312,50 +280,18 @@ class ProcessSaleUseCaseTest {
         assertThat(savedSale().getLines()).containsExactly(alreadyThere, alreadyThere);
     }
 
+    /*
+        Not a Cashier, no such sale, a sale of another Cashier: each is presented by the
+        subcase, and tested there. Here it is one case: the subcase has presented, so the
+        interaction looks nothing up, writes nothing and presents nothing.
+     */
     @Test
-    void cashierEntersItem_userIsNotCashier_presentsRefusalAndLoadsNothing() {
-        userIsNotCashier();
+    void cashierEntersItem_subcaseHasPresentedRefusal_presentsNothingMoreAndSavesNothing() {
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenThrow(new SubcaseAlreadyPresented());
 
         useCase.cashierEntersItem("7K3QWD", "1001", "1");
 
-        verify(presenter).presentErrorIfUserIsNotCashier();
-        verifyNoMoreInteractions(presenter);
-        verifyNoInteractions(gatewayOps, catalogOps, txOps);
-    }
-
-    @Test
-    void cashierEntersItem_whatIsNotAnIdOfSale_presentsSaleNotFoundAndLoadsNothing() {
-        useCase.cashierEntersItem(" ", "1001", "1");
-
-        verify(presenter).presentErrorIfSaleIsNotFound(" ");
-        verifyNoMoreInteractions(presenter);
-        verifyNoInteractions(gatewayOps, catalogOps, txOps);
-    }
-
-    @Test
-    void cashierEntersItem_noSaleWithThatId_presentsSaleNotFoundAndSavesNothing() {
-        when(gatewayOps.findSale(SALE_ID)).thenReturn(Optional.empty());
-
-        useCase.cashierEntersItem("7K3QWD", "1001", "1");
-
-        verify(presenter).presentErrorIfSaleIsNotFound("7K3QWD");
-        verifyNoMoreInteractions(presenter);
-        verifyNoInteractions(catalogOps, txOps);
-    }
-
-    @Test
-    void cashierEntersItem_saleOfAnotherCashier_presentsRefusalWithoutTheSaleAndSavesNothing() {
-        Sale saleOfAnotherCashier = saleOf(new UserId("another-cashier"));
-        when(gatewayOps.findSale(SALE_ID)).thenReturn(Optional.of(saleOfAnotherCashier));
-        doThrow(new SaleBelongsToAnotherCashierError(SALE_ID))
-                .when(securityOps).assertThatUserIsCashierOfSale(saleOfAnotherCashier);
-
-        useCase.cashierEntersItem("7K3QWD", "1001", "1");
-
-        verify(presenter).presentErrorIfSaleBelongsToAnotherCashier(SALE_ID);
-        verifyNoMoreInteractions(presenter);
-        verifyNoInteractions(catalogOps, txOps);
-        verify(gatewayOps, never()).saveSale(any(Sale.class));
+        verifyNoInteractions(presenter, gatewayOps, catalogOps, txOps);
     }
 
     @ParameterizedTest
@@ -372,7 +308,7 @@ class ProcessSaleUseCaseTest {
     void cashierEntersItem_whatIsNoItemIdWithQuantity_presentsMalformedEntryAndLooksNothingUp(
             String itemIdArg, String quantityArg) {
         Sale sale = saleOf(CASHIER);
-        when(gatewayOps.findSale(SALE_ID)).thenReturn(Optional.of(sale));
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(sale);
 
         useCase.cashierEntersItem("7K3QWD", itemIdArg, quantityArg);
 
@@ -387,7 +323,7 @@ class ProcessSaleUseCaseTest {
     void cashierEntersItem_idWhichTheCatalogDoesNotKnow_presentsItemNotFoundAndSavesNothing() {
         Sale sale = saleOf(CASHIER);
         ItemId unknown = new ItemId("9999");
-        when(gatewayOps.findSale(SALE_ID)).thenReturn(Optional.of(sale));
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(sale);
         when(catalogOps.findItem(unknown)).thenReturn(Optional.empty());
 
         useCase.cashierEntersItem("7K3QWD", "9999", "2");
@@ -408,7 +344,7 @@ class ProcessSaleUseCaseTest {
     @Test
     void cashierEntersItem_saleWasWrittenSinceItWasLoaded_presentsOnlyTheConflictAsError() {
         OptimisticLockingError conflict = new OptimisticLockingError("written by another save", null);
-        when(gatewayOps.findSale(SALE_ID)).thenReturn(Optional.of(saleOf(CASHIER)));
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(saleOf(CASHIER));
         when(catalogOps.findItem(TOFU_ID)).thenReturn(Optional.of(TOFU));
         doThrow(conflict).when(gatewayOps).saveSale(any(Sale.class));
 
@@ -421,7 +357,7 @@ class ProcessSaleUseCaseTest {
     @Test
     void cashierEntersItem_faultInsideTransaction_presentsOnlyTheError() {
         PersistenceOperationsError fault = new PersistenceOperationsError("cannot save", null);
-        when(gatewayOps.findSale(SALE_ID)).thenReturn(Optional.of(saleOf(CASHIER)));
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(saleOf(CASHIER));
         when(catalogOps.findItem(TOFU_ID)).thenReturn(Optional.of(TOFU));
         doThrow(fault).when(gatewayOps).saveSale(any(Sale.class));
 
@@ -434,7 +370,7 @@ class ProcessSaleUseCaseTest {
     @Test
     void cashierEntersItem_transactionDoesNotCommit_presentsOnlyTheError() {
         TransactionOperationsError fault = new TransactionOperationsError("cannot commit", null);
-        when(gatewayOps.findSale(SALE_ID)).thenReturn(Optional.of(saleOf(CASHIER)));
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(saleOf(CASHIER));
         when(catalogOps.findItem(TOFU_ID)).thenReturn(Optional.of(TOFU));
         doThrow(fault).when(txOps).doInTransaction(any(Runnable.class));
 
@@ -445,9 +381,9 @@ class ProcessSaleUseCaseTest {
     }
 
     @Test
-    void cashierEntersItem_storeFailsOnLoad_presentsOnlyTheError() {
+    void cashierEntersItem_subcaseFails_presentsOnlyTheError() {
         PersistenceOperationsError fault = new PersistenceOperationsError("store is down", null);
-        when(gatewayOps.findSale(SALE_ID)).thenThrow(fault);
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenThrow(fault);
 
         useCase.cashierEntersItem("7K3QWD", "1001", "1");
 

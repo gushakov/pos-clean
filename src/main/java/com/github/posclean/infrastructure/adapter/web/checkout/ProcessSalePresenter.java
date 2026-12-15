@@ -6,6 +6,7 @@ import com.github.posclean.core.model.sale.Sale;
 import com.github.posclean.core.model.sale.SaleId;
 import com.github.posclean.core.usecase.checkout.ProcessSaleOption;
 import com.github.posclean.core.usecase.checkout.ProcessSalePresenterOutputPort;
+import com.github.posclean.core.usecase.continuesale.ContinueSalePresenterOutputPort;
 import com.github.posclean.infrastructure.adapter.web.AbstractWebPresenter;
 import com.github.posclean.infrastructure.adapter.web.ViewRenderer;
 import org.springframework.http.HttpStatus;
@@ -24,9 +25,15 @@ import java.util.stream.Collectors;
  * <p>An outcome reached by navigation (a link, a reload, a typed address) is a page; the
  * outcome of a control of a page which is already there is a fragment for that page. A
  * refusal is a page wherever it is reached from: see {@link #renderRefusalPage}.
+ *
+ * <p>The presenter implements two ports, one per artifact which presents through it: the
+ * use case, and the subcase its interactions on a sale open with. The three refusals are
+ * the outcomes of the subcase; "not a cashier" is declared by both ports, since the
+ * interactions which act on no sale present it themselves.
  */
 @Component
-public class ProcessSalePresenter extends AbstractWebPresenter implements ProcessSalePresenterOutputPort {
+public class ProcessSalePresenter extends AbstractWebPresenter
+        implements ProcessSalePresenterOutputPort, ContinueSalePresenterOutputPort {
 
     private static final String SALE_FRAGMENT = "checkout/sale :: sale";
 
