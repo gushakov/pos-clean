@@ -1,5 +1,7 @@
 package com.github.posclean.infrastructure.adapter.web.checkout;
 
+import com.github.posclean.core.model.item.ItemId;
+import com.github.posclean.core.model.sale.Quantity;
 import com.github.posclean.core.model.sale.Sale;
 import com.github.posclean.core.model.sale.SaleId;
 import com.github.posclean.core.usecase.checkout.ProcessSaleOption;
@@ -11,10 +13,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.MvcUriComponentsBuilder;
 import org.springframework.web.servlet.view.FragmentsRendering;
 
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
+import java.util.*;
 import java.util.stream.Collectors;
 
 /**
@@ -23,10 +22,17 @@ import java.util.stream.Collectors;
  * option only when its name is in that set.
  *
  * <p>An outcome reached by navigation (a link, a reload, a typed address) is a page; the
- * outcome of a control of a page which is already there is a fragment for that page.
+ * outcome of a control of a page which is already there is a fragment for that page. A
+ * refusal is a page wherever it is reached from: see {@link #renderRefusalPage}.
  */
 @Component
 public class ProcessSalePresenter extends AbstractWebPresenter implements ProcessSalePresenterOutputPort {
+
+    private static final String SALE_FRAGMENT = "checkout/sale :: sale";
+
+    // what the form of an item entry shows before the Cashier has typed anything
+    private static final String NO_ITEM_ID = "";
+    private static final String QUANTITY_OF_ONE = "1";
 
     public ProcessSalePresenter(ViewRenderer renderer) {
         super(renderer);
@@ -47,7 +53,7 @@ public class ProcessSalePresenter extends AbstractWebPresenter implements Proces
      */
     @Override
     public void presentSuccessfulStartOfNewSale(Sale sale, Set<ProcessSaleOption> options) {
-        render(FragmentsRendering.fragment("checkout/sale :: sale", saleModel(sale, options))
+        render(FragmentsRendering.fragment(SALE_FRAGMENT, saleModel(sale, options))
                 .header("HX-Push-Url", urlOf(sale))
                 .build());
     }
@@ -58,32 +64,86 @@ public class ProcessSalePresenter extends AbstractWebPresenter implements Proces
     }
 
     @Override
-    public void presentErrorIfUserIsNotCashier() {
-        render(FragmentsRendering.fragment("checkout/not-cashier")
-                .status(HttpStatus.FORBIDDEN)
+    public void presentSuccessfulEntryOfItem(Sale sale, Set<ProcessSaleOption> options) {
+        render(SALE_FRAGMENT, saleModel(sale, options));
+    }
+
+    /*
+        A rejected entry leaves the Cashier on the sale: the answer is the sale again,
+        with what was entered still in the form and the reason above it. The status says
+        which of the two it was, for whoever reads the exchange; htmx 4 swaps the answer
+        whatever its status.
+     */
+    @Override
+    public void presentErrorIfItemIsNotFound(Sale sale, ItemId itemId, Quantity quantity,
+                                             Set<ProcessSaleOption> options) {
+        Map<String, Object> model = saleModel(sale, options,
+                itemId.getValue(), String.valueOf(quantity.getValue()));
+        model.put("itemNotFound", true);
+        render(FragmentsRendering.fragment(SALE_FRAGMENT, model)
+                .status(HttpStatus.UNPROCESSABLE_CONTENT)
                 .build());
+    }
+
+    @Override
+    public void presentErrorIfItemEntryIsMalformed(Sale sale, String itemId, String quantity,
+                                                   Set<ProcessSaleOption> options) {
+        Map<String, Object> model = saleModel(sale, options,
+                Objects.toString(itemId, ""), Objects.toString(quantity, ""));
+        model.put("itemEntryMalformed", true);
+        render(FragmentsRendering.fragment(SALE_FRAGMENT, model)
+                .status(HttpStatus.BAD_REQUEST)
+                .build());
+    }
+
+    @Override
+    public void presentErrorIfUserIsNotCashier() {
+        renderRefusalPage("checkout/not-cashier", Map.of(), HttpStatus.FORBIDDEN);
     }
 
     @Override
     public void presentErrorIfSaleIsNotFound(String saleId) {
-        render(FragmentsRendering.fragment("checkout/sale-not-found",
-                        Map.of("saleId", Objects.toString(saleId, "")))
-                .status(HttpStatus.NOT_FOUND)
-                .build());
+        renderRefusalPage("checkout/sale-not-found",
+                Map.of("saleId", Objects.toString(saleId, "")), HttpStatus.NOT_FOUND);
     }
 
     @Override
     public void presentErrorIfSaleBelongsToAnotherCashier(SaleId saleId) {
-        render(FragmentsRendering.fragment("checkout/sale-of-another-cashier",
-                        Map.of("saleId", saleId.getValue()))
-                .status(HttpStatus.FORBIDDEN)
+        renderRefusalPage("checkout/sale-of-another-cashier",
+                Map.of("saleId", saleId.getValue()), HttpStatus.FORBIDDEN);
+    }
+
+    /*
+        A refusal is a page, and it is reached two ways: by navigation, where the browser
+        shows the page it receives, and from a control, where htmx would put that page
+        inside the element the control targets. The three headers tell htmx to take the
+        <main> of the answer and to replace the <main> of the page with it, which is what
+        the browser does with the whole page in the first case. A browser which navigates
+        ignores them, so the outcome is rendered the same way without asking how it was
+        reached. The address bar is left alone: a reload asks for the same URL and meets
+        the same refusal.
+     */
+    private void renderRefusalPage(String viewName, Map<String, Object> model, HttpStatus status) {
+        render(FragmentsRendering.fragment(viewName, model)
+                .status(status)
+                .header("HX-Retarget", "main")
+                .header("HX-Reselect", "main")
+                .header("HX-Reswap", "outerHTML")
                 .build());
     }
 
     private Map<String, Object> saleModel(Sale sale, Set<ProcessSaleOption> options) {
-        return Map.of(
-                "sale", sale,
-                "options", names(options));
+        return saleModel(sale, options, NO_ITEM_ID, QUANTITY_OF_ONE);
+    }
+
+    private Map<String, Object> saleModel(Sale sale, Set<ProcessSaleOption> options,
+                                          String itemIdInForm, String quantityInForm) {
+        Map<String, Object> model = new HashMap<>();
+        model.put("sale", sale);
+        model.put("options", names(options));
+        model.put("itemIdInForm", itemIdInForm);
+        model.put("quantityInForm", quantityInForm);
+        return model;
     }
 
     private Set<String> names(Set<ProcessSaleOption> options) {

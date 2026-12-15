@@ -1,5 +1,7 @@
 package com.github.posclean.core.usecase.checkout;
 
+import com.github.posclean.core.model.item.ItemId;
+import com.github.posclean.core.model.sale.Quantity;
 import com.github.posclean.core.model.sale.Sale;
 import com.github.posclean.core.model.sale.SaleId;
 import com.github.posclean.core.port.ErrorHandlingPresenterOutputPort;
@@ -19,6 +21,31 @@ public interface ProcessSalePresenterOutputPort extends ErrorHandlingPresenterOu
     void presentSuccessfulStartOfNewSale(Sale sale, Set<ProcessSaleOption> options);
 
     void presentSuccessfulRecovery(Sale sale, Set<ProcessSaleOption> options);
+
+    /**
+     * Step 4: the sale with the line just recorded as its last one, so with the
+     * description and the price of the item and with the running total.
+     */
+    void presentSuccessfulEntryOfItem(Sale sale, Set<ProcessSaleOption> options);
+
+    /**
+     * Extension 3a: the identifier names no item, and the entry is rejected.
+     *
+     * @param sale the sale as it is stored, without the rejected entry
+     */
+    void presentErrorIfItemIsNotFound(Sale sale, ItemId itemId, Quantity quantity,
+                                      Set<ProcessSaleOption> options);
+
+    /**
+     * What was entered is no item identifier with a quantity: one of them is missing, or
+     * the quantity is no whole number of 1 or more. Nothing was looked up.
+     *
+     * @param sale     the sale as it is stored
+     * @param itemId   what was given as the item identifier
+     * @param quantity what was given as the quantity
+     */
+    void presentErrorIfItemEntryIsMalformed(Sale sale, String itemId, String quantity,
+                                            Set<ProcessSaleOption> options);
 
     void presentErrorIfUserIsNotCashier();
 

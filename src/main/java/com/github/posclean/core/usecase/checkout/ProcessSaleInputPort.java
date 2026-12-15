@@ -26,4 +26,20 @@ public interface ProcessSaleInputPort {
      */
     void cashierRequestsRecovery(String saleId);
 
+    /**
+     * Steps 3 and 4: Cashier enters an item identifier; the System records the sale line
+     * item and presents its description, its price and the running total. The Cashier
+     * repeats the step until done, one line per entry.
+     *
+     * <p>Extension 3a: the identifier is not found; the System signals it and rejects
+     * the entry. Typing the identifier instead of scanning it (3a-2a) is this
+     * interaction again. Extension 3b: several of the same item are entered with a
+     * quantity.
+     *
+     * @param saleId   the id of the sale, as carried by the control
+     * @param itemId   the item identifier, as it was scanned or typed
+     * @param quantity how many of the item, as it was typed: a whole number, 1 or more
+     */
+    void cashierEntersItem(String saleId, String itemId, String quantity);
+
 }

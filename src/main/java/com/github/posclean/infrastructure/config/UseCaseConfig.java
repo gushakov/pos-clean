@@ -1,5 +1,6 @@
 package com.github.posclean.infrastructure.config;
 
+import com.github.posclean.core.port.catalog.CatalogOperationsOutputPort;
 import com.github.posclean.core.port.ids.IdsOperationsOutputPort;
 import com.github.posclean.core.port.persistence.PersistenceGatewayOutputPort;
 import com.github.posclean.core.port.security.SecurityOperationsOutputPort;
@@ -33,9 +34,10 @@ public class UseCaseConfig {
     public ProcessSaleInputPort processSaleUseCase(ProcessSalePresenterOutputPort presenter,
                                                    SecurityOperationsOutputPort securityOps,
                                                    PersistenceGatewayOutputPort gatewayOps,
+                                                   CatalogOperationsOutputPort catalogOps,
                                                    IdsOperationsOutputPort idsOps,
                                                    TransactionOperationsOutputPort txOps) {
-        return new ProcessSaleUseCase(presenter, securityOps, gatewayOps, idsOps, txOps);
+        return new ProcessSaleUseCase(presenter, securityOps, gatewayOps, catalogOps, idsOps, txOps);
     }
 
 }

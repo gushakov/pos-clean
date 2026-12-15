@@ -34,8 +34,9 @@ public class SecurityConfig {
     }
 
     /**
-     * The two actors of the demo, one user each. The passwords are those of a demo which
-     * keeps its users in memory, not secrets: each user's password is its name.
+     * The users of the demo: two Cashiers, so that a sale started by one can be asked for
+     * by the other, and one Manager. The passwords are those of a demo which keeps its
+     * users in memory, not secrets: each user's password is its name.
      */
     @Bean
     public UserDetailsService userDetailsService() {
@@ -43,11 +44,15 @@ public class SecurityConfig {
                 .password("{noop}cashier")
                 .roles(SecurityOperationsOutputPort.ROLE_CASHIER)
                 .build();
+        UserDetails secondCashier = User.withUsername("cashier2")
+                .password("{noop}cashier2")
+                .roles(SecurityOperationsOutputPort.ROLE_CASHIER)
+                .build();
         UserDetails manager = User.withUsername("manager")
                 .password("{noop}manager")
                 .roles(ROLE_MANAGER)
                 .build();
-        return new InMemoryUserDetailsManager(cashier, manager);
+        return new InMemoryUserDetailsManager(cashier, secondCashier, manager);
     }
 
 }

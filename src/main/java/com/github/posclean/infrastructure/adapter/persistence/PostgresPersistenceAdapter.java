@@ -4,11 +4,12 @@ import com.github.posclean.core.model.InvalidDomainObjectError;
 import com.github.posclean.core.model.sale.Sale;
 import com.github.posclean.core.model.sale.SaleId;
 import com.github.posclean.core.model.user.UserId;
+import com.github.posclean.core.port.concurrency.OptimisticLockingError;
 import com.github.posclean.core.port.persistence.PersistenceGatewayOutputPort;
 import com.github.posclean.core.port.persistence.PersistenceOperationsError;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataAccessException;
-import org.springframework.data.jdbc.core.JdbcAggregateOperations;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,23 +25,30 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class PostgresPersistenceAdapter implements PersistenceGatewayOutputPort {
 
-    private final JdbcAggregateOperations aggregateOps;
     private final SaleDbEntityRepository saleRepo;
     private final DbMapper dbMapper;
 
     /*
-        The id of a sale is assigned before it is saved, so a repository's save() could
-        not tell a new sale from an existing one: the insert is explicit. It also fails
-        on an id which is already taken, where an update would overwrite the other sale.
+        The id of a sale is assigned before it is saved, so it is the version which tells
+        a new sale (none yet: insert) from a loaded one (update, checked against the
+        version it was loaded with). An insert with an id which is already taken fails on
+        the primary key; it never overwrites the other sale.
+
+        A lost version check is caught first and apart: it is no fault of the store, and
+        the broader catch below would otherwise file it as one.
      */
     @Transactional
     @Override
-    public void saveNewSale(Sale sale) {
+    public void saveSale(Sale sale) {
         try {
-            aggregateOps.insert(dbMapper.convert(sale));
+            saleRepo.save(dbMapper.convert(sale));
+        } catch (OptimisticLockingFailureException e) {
+            throw new OptimisticLockingError(
+                    "Sale %s was written by another save since it was loaded"
+                            .formatted(sale.getId().getValue()), e);
         } catch (DataAccessException e) {
             throw new PersistenceOperationsError(
-                    "Cannot save new sale %s".formatted(sale.getId().getValue()), e);
+                    "Cannot save sale %s".formatted(sale.getId().getValue()), e);
         }
     }
 
