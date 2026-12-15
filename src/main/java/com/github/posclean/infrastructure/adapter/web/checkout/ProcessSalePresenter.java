@@ -104,6 +104,27 @@ public class ProcessSalePresenter extends AbstractWebPresenter
     }
 
     @Override
+    public void presentSuccessfulEndOfItemEntry(Sale sale, Set<ProcessSaleOption> options) {
+        render(SALE_FRAGMENT, saleModel(sale, options));
+    }
+
+    /*
+        The page the step was taken from shows the sale as it no longer is. The answer is
+        the sale as it is, with the controls of the options it has now, swapped in where
+        the answer of the step would have gone: the page heals itself. The status says
+        that the request conflicts with the state of the sale.
+     */
+    @Override
+    public void presentErrorIfOptionIsNotOffered(Sale sale, ProcessSaleOption option,
+                                                 Set<ProcessSaleOption> options) {
+        Map<String, Object> model = saleModel(sale, options);
+        model.put("refusedOption", option.name());
+        render(FragmentsRendering.fragment(SALE_FRAGMENT, model)
+                .status(HttpStatus.CONFLICT)
+                .build());
+    }
+
+    @Override
     public void presentErrorIfUserIsNotCashier() {
         renderRefusalPage("checkout/not-cashier", Map.of(), HttpStatus.FORBIDDEN);
     }

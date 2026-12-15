@@ -234,8 +234,9 @@ mode", "Manager-authorized mode"). Agreed on 2026-12-14:
   A use case test asserts the set.
 - *A missing option is one shared outcome*, which presents the sale as it now is with
   its current options, so a stale page heals itself.
-- *An option exists once its interaction does.* The function itself is written when a
-  second state exists; until then the use case states the set inline.
+- *An option exists once its interaction does.* The function itself was written with
+  the second state of a sale (§Agreed for the end of item entry); until then the use
+  case stated the set inline.
 - *URLs stay in the web adapter.* A template shows the control of an option under a
   membership test on the set it was handed; an integration test renders the view with
   an empty set and asserts that no control appears.
@@ -366,7 +367,7 @@ Design session of 2026-12-14, for `cashierEntersItem` (steps 3–4, 3a, 3b); wri
   explicit insert; a new sale with a taken id still fails on the primary key.
 - **The function state → options and the guard wait for `cashierEndsItemEntry`.**
   After item entry every sale still offers the same option, so a guard would be a
-  branch no test can reach.
+  branch no test can reach. Both came with it: §Agreed for the end of item entry.
 - One line per entry, no merging of the same item. `Money` without a currency. Line
   total and sale total are methods on the model. A malformed input (blank item id,
   quantity which is no positive integer) is an outcome of its own, apart from 3a.
@@ -403,6 +404,98 @@ Decided while writing it:
   `cashierEntersItem`; each is a checkpoint which presents and returns, and a helper
   which presents hides an outcome of the interaction. Looked at again before the third
   interaction: see §Why the prologue is a subcase.
+
+## Agreed for the end of item entry
+
+Design session of 2026-12-15, for `cashierEndsItemEntry` (step 5); written the same day
+as agreed. What exists is in `project-context-extended.md`.
+
+- **Status and tax are two facts, both stored.** That item entry has ended is an act
+  of the Cashier; the tax is an answer from outside. They coincide in this slice, and
+  the constructor says so in both directions. Deriving the mode from "has a tax" was
+  rejected: 5a-1a is a sale whose item entry has ended and which has no tax, and the
+  inference would break there.
+- **A sale without a line does not offer the end of item entry, and that is
+  availability.** "Has a line" is stored state and not input, so by the two-tier rule
+  it belongs to the function and not to an outcome of the interaction. Offering the
+  control and answering "nothing to pay for" would be a control the System knows in
+  advance it will refuse. A request for the step anyway meets the shared outcome.
+- **The tax port answers with a `Money` and takes the `Sale`.** No boundary object:
+  the answer is stored and presented, so if it grows (one amount per tax agency, which
+  Larman's stakeholders list allows) its parts are model types. That is the reach rule
+  read the other way from `CatalogItem`, which stops at the use case. The sale is
+  handed over whole, as in Larman's `getTaxes(Sale)` (cited from memory), so that the
+  tax-exempt status of 2-4a arrives without a new signature. The rate is not stored:
+  a single rate is the stub's simplification, not a fact of the domain.
+- **The tax call comes before the transaction block.** It is a query: it changes
+  nothing on the calculator's side and its answer is what gets written. Step 3 of the
+  shape of a writing interaction is for calls which assume the commit; this one does
+  not, and sits where the catalog lookup of an item entry sits. If the save then fails
+  nothing is left to undo. The credit authorization is the other kind (an effect on the
+  other side, and an answer which decides the write) and its thread stays open.
+- **The version check covers a tax calculated on stale lines.** An item entered
+  between the load and the save makes the save fail; no rule of its own was needed.
+- **A sale awaiting payment offers nothing, and one PR ships that.** No payment
+  interaction exists, and an option exists once its interaction does. The dead end is
+  also what makes the guard reachable from a browser: a second tab which still shows
+  the form of an item entry. Pulling in 7e to give a way back was rejected: it cancels
+  a payment step which does not exist.
+- **The missing option answers 409 through the sale fragment**, with one message for
+  every option. It is only ever reached from a control, so it is never a page.
+  `presentErrorIfOptionIsNotOffered` and not "no longer offered": a request which did
+  not come from a page never had the option.
+- **The guard is not in the subcase** (§Why the prologue is a subcase), and recovery
+  has none: it is no step of the sale.
+
+Decided while writing it:
+
+- **`totalWithTax()` on a sale without tax raises `IllegalStateException`**, not the
+  transition error: it is a question without an answer, not a transition. Only the
+  template asks, under a test of `sale.tax`.
+- **The function is a static method of the enum**, `ProcessSaleOption.offeredBy(Sale)`.
+  A class of its own would have been `ProcessSaleOptions`, one letter from the enum.
+- **A status the store holds and the model does not have is a fault of the store**,
+  raised by the mapper as the model's construction error so that the gateway's
+  existing catch wraps it.
+- **The options presented after an entry are those of the saved sale**, not those the
+  guard computed: the first line is what makes the end of item entry appear.
+
+### Guard and transition
+
+The same predicate is read twice, by two rules which are not one check written twice.
+
+| | Guard in the use case | Transition on `Sale` |
+|---|---|---|
+| Asks | is this option offered now | can this state be left this way |
+| Rule | of the use case: may depend on the actor, a grant, other sales | of the model: the sale alone, whoever calls |
+| A refusal is | an anticipated outcome (a stale page), presented, 409 | a defect of the caller; `InvalidStateTransitionError` reaches `presentError` |
+| When | after the subcase, before any input and any external call | at the mutation |
+
+- "Try the transition and catch" was rejected as the only check: the transition comes
+  after the tax call, and an option which depends on more than the sale is something
+  the model cannot refuse.
+- The model still checks, because the validating constructor cannot: a sale awaiting
+  payment with one more line is a valid object, and only the transition knows the
+  state it started from.
+- One predicate (`acceptsItems`, `canEndItemEntry`) serves both, so they cannot drift.
+- The same split exists in `game-clean` (the blackjack round, whose transitions check
+  that the round is valid); see §Open threads.
+
+### What Larman has in its place
+
+Cited from memory: ch. 11, 20 and 29 are not in the linked PDF. To check against the
+book before it is written about.
+
+- `Sale` has a boolean `isComplete`, set by `becomeComplete()`, called from
+  `Register.endSale()`. Nothing reads it as a guard: `makeLineItem` does not test it.
+- The order of the system operations is a precondition of his operation contracts
+  ("there is a sale underway"), and his preconditions are assumptions, not tested.
+- He does draw the state machine, in ch. 29, for the use case and not for `Sale`: the
+  legal order of the system operations, with the remark that a design must ensure no
+  out-of-sequence event. It is not in his code.
+
+So his diagram is `offeredBy`, his precondition is the guard, his `isComplete` is the
+status, and no error is modelled for a step taken out of order.
 
 ## Why the prologue is a subcase
 
@@ -520,6 +613,15 @@ it fits several use cases, and the extraction changed no behaviour. The parent's
 lost ten cases (five per interaction) for two each, and the four branches of the
 prologue are tested once.
 
+After `cashierEndsItemEntry`, the first interaction with a second state behind it: the
+four-step shape needed one reading and no exception (an external call which is a query
+belongs before the block). The lifecycle landed on the model as predicted (a status,
+two predicates, two transitions), and the function of options came out as two `if`s
+over those predicates. That is thin, and honest: today it adds nothing to what the
+model says. Whether it earns its place is decided by the first option which depends on
+more than the sale. The interaction itself is six statements, of which two are the
+subcase and the guard.
+
 ### Is UC1 a good exercise for Clean DDD? (assessment of 2026-12-14)
 
 Taken after two interactions, neither with domain logic: no load-guard-mutate, no
@@ -581,7 +683,19 @@ result to write about.
   becomes "my sale in progress, at most one" (recovery, `*b`) plus the suspended sales
   (resume, 1a). To decide with the lifecycle slice; it also decides what "list of
   sales" means, which Larman does not have.
-- **A sale cannot be left.** A sale offers the entry of an item and nothing else; its
+- **Guard and transition, to discuss again.** The split is written down in §Agreed for
+  the end of item entry and in the code (the guard in `ProcessSaleUseCase`, the
+  transitions of `Sale`). Agreed on 2026-12-15 to come back to it once it is
+  implemented, with the blackjack round of `game-clean` beside it: whether the two
+  projects draw the line in the same place, and what of it is doctrine.
+- **A sale awaiting payment is a dead end.** It offers nothing until the first payment
+  interaction (`cashierEntersCashTendered`) is written; the Cashier can only look at
+  it. Accepted for the slice which ended item entry.
+- **Extensions 5a and 5a-1a.** They wait for a tax calculator which can fail. 5a-1a is
+  where the status and the tax stop coinciding (item entry ended, no tax), so the
+  constructor invariant of `Sale` and the tax port's missing error type change with
+  it.
+- **A sale cannot be left.** A sale offers its own steps and nothing else; its
   page, and the pages of the three refusals, have no control which leads back to the
   landing page: the Cashier uses the browser. Whether leaving a sale for the landing
   page is an option (a constant for `cashierVisitsCheckout`) belongs with the
@@ -615,7 +729,11 @@ result to write about.
   control replace `<main>` (it needs a stale page: a sale of another Cashier, or a
   Manager signed in on a second tab); a rejected entry (422, 400) swapped like a
   recorded one; the item field take the focus again after each swap (`autofocus` is on
-  the input, and what htmx 4 does with it after a swap was not checked).
+  the input, and what htmx 4 does with it after a swap was not checked). Added with
+  the end of item entry, and resting on the same reading of htmx 4: the 409 of a step
+  which is not offered swapped into `#register` (two tabs on one sale: end item entry
+  in the first, enter an item in the second). A smoke run in a browser is planned for
+  all of these.
 - **External systems.** Accounting, Inventory, tax calculator and Payment Authorization
   Service are driven ports; whether they get stub adapters only is undecided.
 

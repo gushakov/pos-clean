@@ -2,10 +2,7 @@ package com.github.posclean.infrastructure.adapter.persistence;
 
 import com.github.posclean.core.model.item.ItemId;
 import com.github.posclean.core.model.money.Money;
-import com.github.posclean.core.model.sale.Quantity;
-import com.github.posclean.core.model.sale.Sale;
-import com.github.posclean.core.model.sale.SaleId;
-import com.github.posclean.core.model.sale.SaleLine;
+import com.github.posclean.core.model.sale.*;
 import com.github.posclean.core.model.user.UserId;
 import com.github.posclean.core.port.concurrency.OptimisticLockingError;
 import com.github.posclean.core.port.ids.IdsOperationsOutputPort;
@@ -165,6 +162,58 @@ class PostgresPersistenceAdapterIT extends AbstractPostgresIT {
                 .isNotInstanceOf(PersistenceOperationsError.class);
 
         assertThat(load(sale.getId()).getLines()).containsExactly(TOFU_TWICE);
+    }
+
+    // status and tax
+
+    @Test
+    void savedSaleIsLoadedInItemEntryWithoutTax() {
+        Sale sale = newSaleOf(CASHIER);
+        gatewayOps.saveSale(sale);
+
+        Sale found = load(sale.getId());
+
+        assertThat(found.getStatus()).isEqualTo(SaleStatus.ITEM_ENTRY);
+        assertThat(found.getTax()).isNull();
+    }
+
+    @Test
+    void statusAndTaxAreSavedWithTheSaleAndLoadedAsTheyWereGiven() {
+        Sale sale = newSaleOf(CASHIER);
+        gatewayOps.saveSale(sale);
+        gatewayOps.saveSale(load(sale.getId()).recordLine(TOFU_TWICE).recordLine(APPLES));
+
+        gatewayOps.saveSale(load(sale.getId()).endItemEntry(money("0.64")));
+
+        Sale found = load(sale.getId());
+        assertThat(found.getStatus()).isEqualTo(SaleStatus.AWAITING_PAYMENT);
+        assertThat(found.getTax()).isEqualTo(money("0.64"));
+        assertThat(found.getLines()).containsExactly(TOFU_TWICE, APPLES);
+        // 2 x 2.50 + 2.99, and the stored tax
+        assertThat(found.totalWithTax()).isEqualTo(money("8.63"));
+    }
+
+    /*
+        An item entered and item entry ended, both from the same stored state: the tax
+        of the second write was calculated without the line of the first. The version
+        refuses it.
+     */
+    @Test
+    void endOfItemEntryMadeFromSaleWhichWasWrittenSinceIsRefusedAndTheSaleStaysInItemEntry() {
+        Sale sale = newSaleOf(CASHIER);
+        gatewayOps.saveSale(sale);
+        gatewayOps.saveSale(load(sale.getId()).recordLine(TOFU_TWICE));
+        Sale loadedByOne = load(sale.getId());
+        Sale loadedByOther = load(sale.getId());
+        gatewayOps.saveSale(loadedByOne.recordLine(APPLES));
+
+        assertThatThrownBy(() -> gatewayOps.saveSale(loadedByOther.endItemEntry(money("0.40"))))
+                .isInstanceOf(OptimisticLockingError.class);
+
+        Sale found = load(sale.getId());
+        assertThat(found.getStatus()).isEqualTo(SaleStatus.ITEM_ENTRY);
+        assertThat(found.getTax()).isNull();
+        assertThat(found.getLines()).containsExactly(TOFU_TWICE, APPLES);
     }
 
     private Sale load(SaleId saleId) {

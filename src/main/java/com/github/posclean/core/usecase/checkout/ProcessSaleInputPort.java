@@ -42,4 +42,17 @@ public interface ProcessSaleInputPort {
      */
     void cashierEntersItem(String saleId, String itemId, String quantity);
 
+    /**
+     * Step 5: the Cashier is done entering items, and the System presents the total with
+     * taxes calculated. Larman's system operation {@code endSale}. The taxes come from
+     * the tax calculator, and the sale then awaits payment.
+     *
+     * <p>Not offered on a sale without a line, nor on one whose item entry has ended
+     * already. Extension 5a (the tax calculator cannot be reached) waits for a
+     * calculator which can fail.
+     *
+     * @param saleId the id of the sale, as carried by the control
+     */
+    void cashierEndsItemEntry(String saleId);
+
 }
