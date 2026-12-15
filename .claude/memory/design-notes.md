@@ -479,7 +479,71 @@ The same predicate is read twice, by two rules which are not one check written t
   state it started from.
 - One predicate (`acceptsItems`, `canEndItemEntry`) serves both, so they cannot drift.
 - The same split exists in `game-clean` (the blackjack round, whose transitions check
-  that the round is valid); see §Open threads.
+  that the round is valid), drawn by the same criterion and landing elsewhere: see
+  §Why two regimes, and what the blackjack round shows.
+
+### Why two regimes, and what the blackjack round shows
+
+Discussed on 2026-12-15, once the guard and the transitions were written, with the
+blackjack round of `game-clean` beside them (its design notes, §12: outcome stripes
+against the state machine).
+
+Agreed:
+
+- **`BlackjackRound` and `Sale` differ, and the difference is custody.** The round is a
+  value in flight: the server holds what is armed and a terminal presentation disarms,
+  so a step out of turn cannot be reached, and the use case only asserts it (a tripwire
+  which throws). A sale is stored, has a URL, and the page holds the controls: a tab
+  which shows the sale as it no longer is reaches any step. Nothing is unreachable, so
+  the step which is not offered is presented.
+- **`offeredBy` is why the transitions of `Sale` are protected with care.** The project
+  shows HATEOAS: the stored sale is the state, the only memory the process has, and the
+  page is computed from it. A transition is then a step of the process itself: one
+  accepted wrongly is stored, and every later page offers the wrong steps. The function
+  also means something only on the states the transitions can reach; a sale awaiting
+  payment with one more line is a valid object for which it would answer wrongly.
+- **Two regimes in two layers are necessary.** The model must be valid after every
+  admissible business method, and the constructor cannot verify what it does not see
+  (the state the sale was in before). The use case presents a named outcome before any
+  transition is attempted, so that no inadmissible one is. The process then reads from
+  the business scenario, and the validity of the model is not given up for it.
+
+Proposed in the same session, as a reading and not as a decision:
+
+- *Decision and assertion.* A check in the use case is a decision: two continuations or
+  more, and the specification has a line for the "else" (3a, the void limit). A check
+  in a transition is an assertion: one continuation, and no line of the specification
+  could be written for its failure, since it addresses no actor.
+- *Neither layer can do the other's work.* The model comes last, after the input and
+  the calls to other systems, and speaks of itself only; were its refusal an ordinary
+  outcome, it would no longer say "defect". The use case cannot assert for every
+  caller: the rule "the tax belongs to these lines" would be written again in each
+  interaction which touches lines, and in *Handle Returns*.
+- *The split is sound because `Sale` is an immutable value saved under a version.*
+  Guard and transition read the same loaded value, so a refusal in the transition can
+  only mean a wrong guard; a write made in between is caught at the save. With a
+  mutable, shared entity an honest actor could reach the model's refusal.
+- *The arguments of a transition are what the checkpoints produced.* Each checkpoint of
+  `cashierEntersItem` leaves with a named outcome or yields a typed value (`ItemId`,
+  `Quantity`, `CatalogItem`). The option guard yields none, which is why the transition
+  checks the status again.
+- *Valid, not true.* `endItemEntry(Money tax)` cannot verify that the tax is the
+  calculator's answer for these lines, nor `recordLine` that the price is the
+  catalog's. Where a value came from is guaranteed by the use case alone.
+- *The outcome for a missing option is not a Cockburn stripe.* Larman has no extension
+  for it, and it says one thing for every option. It is the tripwire of the blackjack
+  use case, presented because here an honest actor can trip it. `offeredBy` is the row
+  of the state machine's matrix, written out: with the controls held by the page, the
+  set must exist as a function, to be sent and checked again on return.
+- *A scenario makes a state.* The options are a function of stored state, so an outcome
+  which must offer other steps must store a distinction (5a-1a). The states of the
+  model come from the continuations of the use case, while the code depends the other
+  way. Two things must hold: every option offered is accepted by the model, and what is
+  stored tells apart every set of options a scenario needs. An option the model would
+  accept and the use case does not offer is allowed, and is where a rule of the use
+  case shows; today there is none, which is why the function adds nothing yet.
+
+What stayed open is in §Open threads.
 
 ### What Larman has in its place
 
@@ -717,11 +781,34 @@ result to write about.
   becomes "my sale in progress, at most one" (recovery, `*b`) plus the suspended sales
   (resume, 1a). To decide with the lifecycle slice; it also decides what "list of
   sales" means, which Larman does not have.
-- **Guard and transition, to discuss again.** The split is written down in §Agreed for
-  the end of item entry and in the code (the guard in `ProcessSaleUseCase`, the
-  transitions of `Sale`). Agreed on 2026-12-15 to come back to it once it is
-  implemented, with the blackjack round of `game-clean` beside it: whether the two
-  projects draw the line in the same place, and what of it is doctrine.
+- **Is "at least one line" a rule of the model or of the use case.** `canEndItemEntry`
+  holds it, so the transition refuses a sale without lines, while the constructor
+  accepts a sale awaiting payment which has none. It is either an invariant of the
+  object (then the constructor's) or a rule of availability (then `offeredBy`'s alone).
+  The test proposed for a check in a transition: name the fact of the sale which would
+  become false. `recordLine` passes (the tax was calculated for these lines). 3-6a runs
+  to step 6: removing the last line of a sale which has its tax forces the answer.
+- **A status named for a fact or for the next step.** `AWAITING_PAYMENT` names what
+  comes next, which is the vocabulary of options. Named for the fact (item entry has
+  ended), 5a-1a would need no constant: "ended, and no tax" is derived in `offeredBy`.
+  Against it: the sale is deliberately the state of the process, so a status which
+  reads like Larman's mode is the design. To decide with 5a-1a.
+- **A lost version check and a stale page.** Both are an actor who acted on a view
+  which is no longer true. The page caught by the guard is presented (409, the sale as
+  it is); the write caught at the save reaches `presentError` (500). The named outcome
+  was declined in §Agreed for item entry, before the guard existed; whether the guard
+  changes that goes with the thread on `presentError` under htmx.
+- **Should a transition demand evidence of the check made before it.** For a rule the
+  model can state and not enforce (the void limit: removing a line knows no actor), the
+  use case is the only guarantor. The single-use grant, consumed by the operation it
+  authorizes, would be such evidence. Open: a rule of the project, or left to the use
+  case and its tests.
+- **Sealed phase types, considered and not taken.** The two statuses hold different
+  data (the tax): the constructor's two cross-checks and the throwing `totalWithTax()`
+  are a sum type written as an enum and a nullable field. Phase types would carry the
+  guard's result to the transition, which would then not check the status again. Not
+  taken for the demo: the mapping would cost, and it would be a second thesis. Not
+  ruled out for good.
 - **A sale awaiting payment is a dead end.** It offers nothing until the first payment
   interaction (`cashierEntersCashTendered`) is written; the Cashier can only look at
   it. Accepted for the slice which ended item entry.
