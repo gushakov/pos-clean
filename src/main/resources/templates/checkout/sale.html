@@ -1,8 +1,73 @@
-<!-- A sale, as the Cashier sees it at the checkout. A control appears here with the
-     interaction it starts, shown only when its option is in the set handed over. -->
-<section xmlns:th="http://www.thymeleaf.org" th:fragment="sale" class="card">
+<!DOCTYPE html>
+<!-- A sale, as the Cashier sees it at the checkout. Only the fragment is ever rendered:
+     the document around it is there to declare the namespaces. A control appears with
+     the interaction it starts, shown only when its option is in the set handed over. -->
+<html lang="en" xmlns:th="http://www.thymeleaf.org"
+      xmlns:hx="https://github.com/wimdeblauwe/htmx-spring-boot">
+<body>
+<section th:fragment="sale" class="card">
     <div class="card-body">
         <h2 class="h4 card-title">Sale <span th:text="${sale.id.value}">7K3QWD</span></h2>
-        <p class="card-text text-body-secondary">No items yet.</p>
+
+        <p th:if="${sale.lines.isEmpty()}" class="card-text text-body-secondary">No items yet.</p>
+
+        <!-- Every figure is computed by the model; nothing is added up here. -->
+        <table th:unless="${sale.lines.isEmpty()}" class="table align-middle">
+            <thead>
+            <tr>
+                <th scope="col">Item</th>
+                <th scope="col">Description</th>
+                <th scope="col" class="text-end">Price</th>
+                <th scope="col" class="text-end">Quantity</th>
+                <th scope="col" class="text-end">Total</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="line : ${sale.lines}">
+                <td th:text="${line.itemId.value}">1001</td>
+                <td th:text="${line.description}">Tofu, 400 g</td>
+                <td class="text-end" th:text="${line.unitPrice.amount}">2.50</td>
+                <td class="text-end" th:text="${line.quantity.value}">2</td>
+                <td class="text-end" th:text="${line.total().amount}">5.00</td>
+            </tr>
+            </tbody>
+            <tfoot>
+            <tr>
+                <th scope="row" colspan="4" class="text-end">Running total</th>
+                <td class="text-end fw-bold" th:text="${sale.total().amount}">5.00</td>
+            </tr>
+            </tfoot>
+        </table>
+
+        <!-- Why the last entry was rejected, when it was. -->
+        <div th:if="${itemNotFound}" class="alert alert-warning" role="alert">
+            There is no item <strong th:text="${itemIdInForm}">9999</strong>. Nothing was added to the sale.
+        </div>
+        <div th:if="${itemEntryMalformed}" class="alert alert-warning" role="alert">
+            Enter an item identifier and a quantity of 1 or more. Nothing was added to the sale.
+        </div>
+
+        <!-- The inputs carry no rule of their own (no "required", no "min"): what makes
+             an entry acceptable is decided on the server, and said there. -->
+        <form th:if="${options.contains('ENTER_ITEM')}"
+              hx:post="@{/sales/{saleId}/lines(saleId=${sale.id.value})}"
+              hx-target="#register" hx-swap="innerHTML"
+              class="row g-2 align-items-end" autocomplete="off">
+            <div class="col-sm-5">
+                <label for="itemId" class="form-label">Item identifier</label>
+                <input type="text" id="itemId" name="itemId" class="form-control form-control-lg"
+                       th:value="${itemIdInForm}" autofocus>
+            </div>
+            <div class="col-sm-3">
+                <label for="quantity" class="form-label">Quantity</label>
+                <input type="text" id="quantity" name="quantity" class="form-control form-control-lg"
+                       inputmode="numeric" th:value="${quantityInForm}">
+            </div>
+            <div class="col-sm-4">
+                <button type="submit" class="btn btn-primary btn-lg w-100">Enter item</button>
+            </div>
+        </form>
     </div>
 </section>
+</body>
+</html>

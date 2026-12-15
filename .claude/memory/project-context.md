@@ -36,7 +36,7 @@ htmx + Thymeleaf UI. Tutorial/showcase, not production.
 | Lombok | Boot-managed, annotation processor configured |
 | Tests | JUnit 5, `spring-boot-starter-webmvc-test`, `-security-test`, ArchUnit 1.5.1, Testcontainers (PostgreSQL) for `*IT` |
 | Database | PostgreSQL 15.12 from `docker-compose.yaml` (host port **5433**, database `poscleandb`) |
-| Schema | Flyway (`spring-boot-starter-flyway`), `src/main/resources/db/migration` (`V1.0__sale.sql`) |
+| Schema | Flyway (`spring-boot-starter-flyway`), `src/main/resources/db/migration` (`V1.0__sale.sql`, `V2.0__sale_lines.sql`) |
 | Persistence adapter | Spring Data JDBC (`spring-boot-starter-data-jdbc`) + MapStruct 1.6.3 |
 | Identifiers | JNanoID 2.0.0 (`com.aventrix.jnanoid:jnanoid`): short random strings |
 
@@ -50,11 +50,15 @@ Root package `com.github.posclean` (holds `PosCleanApplication`).
 | Package | Content |
 |---|---|
 | `core.model` | `InvalidDomainObjectError`, `DomainValidation` |
-| `core.model.sale` | `Sale`, `SaleId` |
+| `core.model.sale` | `Sale`, `SaleId`, `SaleLine`, `Quantity` |
+| `core.model.item` | `ItemId` |
+| `core.model.money` | `Money` |
 | `core.model.user` | `UserId` |
 | `core.port` | `ErrorHandlingPresenterOutputPort` |
 | `core.port.security` | `SecurityOperationsOutputPort`, `SecurityError` and its three subtypes |
 | `core.port.persistence` | `PersistenceGatewayOutputPort`, `PersistenceOperationsError` |
+| `core.port.concurrency` | `OptimisticLockingError` |
+| `core.port.catalog` | `CatalogOperationsOutputPort`, `CatalogItem` (boundary object) |
 | `core.port.ids` | `IdsOperationsOutputPort` |
 | `core.port.transaction` | `TransactionOperationsOutputPort`, `TransactionOperationsError` |
 | `core.usecase.welcome` | `WelcomeInputPort`, `WelcomeUseCase`, `WelcomePresenterOutputPort` |
@@ -63,7 +67,8 @@ Root package `com.github.posclean` (holds `PosCleanApplication`).
 | `infrastructure.adapter.web` | `@WebController`, `ViewRenderer`, `AbstractWebPresenter` |
 | `infrastructure.adapter.web.welcome` | `WelcomeController`, `WelcomePresenter` |
 | `infrastructure.adapter.web.checkout` | `ProcessSaleController`, `ProcessSalePresenter` |
-| `infrastructure.adapter.persistence` | `PostgresPersistenceAdapter`, `DbMapper`, `SaleDbEntity`, `SaleDbEntityRepository` |
+| `infrastructure.adapter.persistence` | `PostgresPersistenceAdapter`, `DbMapper`, `SaleDbEntity`, `SaleLineDbEntity`, `SaleDbEntityRepository` |
+| `infrastructure.adapter.catalog` | `InMemoryCatalogAdapter` (stub) |
 | `infrastructure.adapter.ids` | `JNanoIdsAdapter` |
 | `infrastructure.adapter.transaction` | `SpringTransactionAdapter` |
 | `infrastructure.adapter.security` | `SpringSecurityAdapter` |
@@ -76,11 +81,12 @@ Templates: `src/main/resources/templates/<summarygoal>/`, shared ones in `common
 - `src/main/resources/application.properties`: application name, the datasource of the
   docker-compose database, one Thymeleaf setting.
 - `GET /` → `WelcomeController` → `WelcomeUseCase` → `WelcomePresenter` → `welcome/home`.
-- `GET /checkout`, `POST /sales` and `GET /sales/{saleId}` → `ProcessSaleController` →
-  `ProcessSaleUseCase` → `ProcessSalePresenter` → `checkout/checkout`, `checkout/sale`,
-  `checkout/sale-page`.
+- `GET /checkout`, `POST /sales`, `GET /sales/{saleId}` and `POST /sales/{saleId}/lines`
+  → `ProcessSaleController` → `ProcessSaleUseCase` → `ProcessSalePresenter` →
+  `checkout/checkout`, `checkout/sale`, `checkout/sale-page`.
 - Unit tests (`test` phase, no Docker): `ArchitectureTest` (ArchUnit), one `*UseCaseTest`
-  per use case, `SaleTest`, `SpringSecurityAdapterTest`, `JNanoIdsAdapterTest`.
+  per use case, `SaleTest`, `MoneyTest`, `SpringSecurityAdapterTest`,
+  `JNanoIdsAdapterTest`, `InMemoryCatalogAdapterTest`.
 - Integration tests (`verify` phase, application context + PostgreSQL container):
   `OneWayFlowIT` (rendering through MockMvc), `SecurityConfigIT`, `PersistenceSetupIT`,
   `ProcessSaleIT` (HTTP to database and back), one `*AdapterIT` per database-backed
@@ -109,7 +115,7 @@ Templates: `src/main/resources/templates/<summarygoal>/`, shared ones in `common
 
 | Actor | Role in UC1 | Authentication |
 |---|---|---|
-| `Cashier` | primary actor | in-memory user `cashier`, role `CASHIER` |
+| `Cashier` | primary actor | in-memory users `cashier` and `cashier2`, role `CASHIER` |
 | `Manager` | performs override operations | in-memory user `manager`, role `MANAGER` |
 
 Each demo user's password is its name.
@@ -119,4 +125,4 @@ Each demo user's password is its name.
 | Use case | Status |
 |---|---|
 | `welcome` — `userVisitsWelcomePage`, one Bootstrap page | implemented; open to anyone, links to the checkout |
-| `checkout` — Process Sale (Larman UC1) | three interactions of about 25: `cashierVisitsCheckout`, `cashierStartsNewSale`, `cashierRequestsRecovery`. Requirements in `uc1-process-sale.md`, the agreed cut in `design-notes.md` §Cut of UC1 into interactions |
+| `checkout` — Process Sale (Larman UC1) | four interactions of about 25: `cashierVisitsCheckout`, `cashierStartsNewSale`, `cashierRequestsRecovery`, `cashierEntersItem`. Requirements in `uc1-process-sale.md`, the agreed cut in `design-notes.md` §Cut of UC1 into interactions |

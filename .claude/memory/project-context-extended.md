@@ -18,7 +18,24 @@ The requirements source is Larman's UC1, indexed in `uc1-process-sale.md`. A mod
 exists only once an interaction must persist or present it.
 
 - `Sale` (`core.model.sale`) — `SaleId id`, `UserId cashierId` (the Cashier who started
-  it). No status, no lines, no version yet. Equal by id.
+  it), `List<SaleLine> lines` (in the order of entry, never `null`, not modifiable; a
+  sale built without lines has none), `Integer version`. No status yet. Equal by id.
+  - `recordLine(SaleLine)` returns the sale with the line after those it has (private
+    `@With` on `lines`, so through the validating constructor); `total()` is the sum of
+    the line totals, the running total before taxes.
+  - `version` is opaque to the model: set by the store on load, checked by it on save,
+    `null` for a sale which was never saved.
+- `SaleLine` — value object: `ItemId itemId`, `String description`, `Money unitPrice`,
+  `Quantity quantity`; `total()` is price times quantity. It has no identity; the same
+  item entered twice makes two equal lines.
+- `Quantity` — an `int value` of 1 or more. `Quantity.parse(String)` reads what an actor
+  typed and raises `InvalidDomainObjectError` for anything else (blank, zero, a fraction,
+  a word).
+- `ItemId` (`core.model.item`) — a non-blank `String value`; the model does not know the
+  coding scheme.
+- `Money` (`core.model.money`) — a `BigDecimal amount`, never negative, no fraction
+  smaller than a hundredth, kept at scale 2 (so `2.5` equals `2.50`); no currency.
+  `plus(Money)`, `times(int)`, `Money.ZERO`.
 - `SaleId` — a non-blank `String value`, short because a human types it back. The
   model does not know how ids are minted: alphabet and length belong to the ids adapter.
 - `UserId` (`core.model.user`) — non-blank `String value`; for the in-memory users, the
@@ -40,16 +57,27 @@ and `@Builder` on the validating constructor for an entity.
     started and presents the checkout with the options `{START_NEW_SALE}`, plus
     `REQUEST_RECOVERY` when there is at least one sale.
   - `cashierStartsNewSale` (step 2): mints a sale id, builds the sale, saves it in
-    one transaction block, presents it with an empty set of options.
+    one transaction block, presents it with `{ENTER_ITEM}`.
   - `cashierRequestsRecovery(saleId)` (extension `*b`): loads the sale by its id,
-    asserts that the Cashier started it, presents it with an empty set of options.
-    Outcomes of its own: `presentErrorIfSaleIsNotFound` (also for a string which is no
-    id) and `presentErrorIfSaleBelongsToAnotherCashier`, which is handed the id and not
-    the sale.
+    asserts that the Cashier started it, presents it with `{ENTER_ITEM}`.
+  - `cashierEntersItem(saleId, itemId, quantity)` (steps 3–4, extensions 3a and 3b),
+    all three arguments as strings: loads the sale and asserts its Cashier as recovery
+    does, builds `ItemId` and `Quantity`, asks the catalog port, records a line with
+    the catalog's description and price, saves the sale in one transaction block,
+    presents it with `{ENTER_ITEM}`. Outcomes of its own, both handed the sale as it is
+    stored and the same options: `presentErrorIfItemEntryIsMalformed` (what was typed
+    makes no item id with a quantity; nothing is looked up) and
+    `presentErrorIfItemIsNotFound` (3a). A lost version check is not a named outcome:
+    `OptimisticLockingError` reaches `presentError` as itself.
+  - Outcomes shared by the interactions which load a sale: `presentErrorIfSaleIsNotFound`
+    (also for a string which is no id) and `presentErrorIfSaleBelongsToAnotherCashier`,
+    which is handed the id and not the sale.
   - Outcome shared by all: `presentErrorIfUserIsNotCashier`.
   - `ProcessSaleOption` — enum of what an actor may do next at the checkout, one
     constant per interaction reached through a control: `START_NEW_SALE`,
-    `REQUEST_RECOVERY`. It lives in the use case package, next to the presenter port.
+    `REQUEST_RECOVERY`, `ENTER_ITEM`. It lives in the use case package, next to the
+    presenter port. A sale offers `ENTER_ITEM` whatever its state; each interaction
+    states the set inline.
 
 ## Infrastructure adapters
 
@@ -60,6 +88,11 @@ and `@Builder` on the validating constructor for an entity.
 - `infrastructure.adapter.ids` — `JNanoIdsAdapter`: a NanoID of 6 characters over the
   alphabet `23456789ABCDEFGHJKLMNPQRSTUVWXYZ` (no 0, O, 1, I), from
   `NanoIdUtils.randomNanoId` with its default `SecureRandom`. No prefix, no database.
+- `infrastructure.adapter.catalog` — `InMemoryCatalogAdapter`: a stub of the product
+  catalog, five items in a static map (ids `1001` to `1005`). It implements
+  `CatalogOperationsOutputPort.findItem(ItemId)`, whose answer is an `Optional` of the
+  boundary object `CatalogItem` (`ItemId`, description, `Money price`); the port has no
+  error type, since the stub cannot fail.
 - `infrastructure.adapter.transaction` — `SpringTransactionAdapter`: a
   `TransactionTemplate`; it wraps `TransactionException` only, what the action throws
   leaves as itself.
@@ -74,20 +107,33 @@ The database is PostgreSQL; its schema is owned by Flyway.
 
 - **Schema** — `V1.0__sale.sql`: table
   `sale (id varchar(20) primary key, cashier_id varchar(100) not null)`, indexed on
-  `cashier_id`.
-- **Gateway** — `PersistenceGatewayOutputPort`: `saveNewSale(Sale)`,
+  `cashier_id`. `V2.0__sale_lines.sql`: `sale.version integer not null`, and table
+  `sale_line (sale_id → sale, line_no, item_id varchar(50), description varchar(200),
+  unit_price numeric(12,2), quantity integer)` with primary key `(sale_id, line_no)`.
+  No table of products: a line stores the description and the price it was given.
+- **Gateway** — `PersistenceGatewayOutputPort`: `saveSale(Sale)`,
   `findSale(SaleId)` (an `Optional`: a missing sale is an answer, not a fault),
   `findSalesOfCashier(UserId)` (in the order of the ids). The adapter holds the Spring Data
-  JDBC repository, `JdbcAggregateOperations` and the MapStruct `DbMapper`
-  (`componentModel = spring`), and wraps `DataAccessException` (on reads also
-  `InvalidDomainObjectError`) into `PersistenceOperationsError`.
-- **New aggregates are inserted explicitly** — `saveNewSale` calls
-  `JdbcAggregateOperations.insert`: the id is assigned before the save, so a
-  repository's `save()` would take the sale for an existing one. An id already taken
-  fails on the primary key and leaves as `PersistenceOperationsError`.
+  JDBC repository and the MapStruct `DbMapper` (`componentModel = spring`), and wraps
+  `DataAccessException` (on reads also `InvalidDomainObjectError`) into
+  `PersistenceOperationsError`.
+- **One `saveSale`, decided by the version** — `SaleDbEntity.version` is `@Version` on
+  an `Integer`: `null` means never saved, so the repository's `save()` inserts;
+  otherwise it updates, checked against the version the sale was loaded with, and gives
+  the row another one. A new sale whose id
+  is taken fails on the primary key and leaves as `PersistenceOperationsError`. An
+  update which matches no row raises Spring's `OptimisticLockingFailureException`,
+  which the adapter catches **ahead of** `DataAccessException` (its supertype) and
+  rethrows as `OptimisticLockingError` (`core.port.concurrency`), which is no
+  `PersistenceOperationsError`.
+- **A sale and its lines are one aggregate** — `SaleDbEntity.lines` is a
+  `@MappedCollection(idColumn = "sale_id", keyColumn = "line_no")` list of
+  `SaleLineDbEntity`, which has no `@Id`. Every update of a sale deletes and re-inserts
+  its lines; `findSalesOfCashier` loads the lines of each sale.
 - **`*DbEntity`** — Lombok `@Value` with `@Table` and `@Id`; `DbMapper` converts through
   the all-arguments constructor on one side and the model's builder on the other, with
-  `default` methods for the value objects.
+  `default` methods for the value objects. The `@Version` field also has `@With`: it is
+  how Spring Data sets the new version on an immutable entity.
 
 - **Development database** — `docker-compose.yaml`, service `db`, container
   `posclean-db`, image `postgres:15.12`, database `poscleandb`, user `postgres`, host
@@ -106,8 +152,10 @@ The database is PostgreSQL; its schema is owned by Flyway.
 
 `SecurityConfig` declares the filter chain: `/` and `/webjars/**` are `permitAll`, any
 other request requires authentication, with Spring Security's default login form (and
-its default `/logout` page). It also declares the two in-memory users, `cashier` (role
-`CASHIER`) and `manager` (role `MANAGER`), each with its name as password.
+its default `/logout` page). It also declares the three in-memory users, `cashier` and
+`cashier2` (role `CASHIER`) and `manager` (role `MANAGER`), each with its name as
+password. The second Cashier exists so that the "sale of another cashier" refusal can be
+reached in a browser.
 
 The filter chain decides authentication only. The actor of an interaction is asserted
 in the use case, through `SecurityOperationsOutputPort`:
@@ -132,7 +180,8 @@ try {
 
 The refusal is rendered as `checkout/not-cashier` with status 403. A sale of another
 Cashier is `checkout/sale-of-another-cashier` with 403, a sale which is not found
-`checkout/sale-not-found` with 404.
+`checkout/sale-not-found` with 404. All three are pages which carry the headers of a
+refusal (see §Frontend specifics, "A refusal is a page").
 
 ## Presentation infrastructure
 
@@ -221,6 +270,26 @@ Options to controls:
   outcome of a control of a page which is already there is a fragment
   (`checkout/sale :: sale`) swapped into `#register`. The presenter method decides
   which; no request header is read. `checkout/sale-page` includes the same fragment.
+- **A refusal is a page wherever it is reached from.** The three refusals are rendered
+  by `ProcessSalePresenter.renderRefusalPage`, which adds `HX-Retarget: main`,
+  `HX-Reselect: main` and `HX-Reswap: outerHTML` to the page: reached from a control,
+  htmx replaces the `<main>` of the current page with the `<main>` of the answer
+  instead of putting the page into `#register`; a browser which navigates ignores the
+  headers. Every page of the checkout therefore has one `<main>`. No URL is pushed.
+- **A rejected entry is the sale again.** `presentErrorIfItemIsNotFound` answers the
+  sale fragment with status 422, `presentErrorIfItemEntryIsMalformed` with 400; the
+  form keeps what was typed and a message says why nothing was added. After a recorded
+  entry the form is empty with a quantity of 1; those initial values come from the
+  presenter (`itemIdInForm`, `quantityInForm`), not from the template.
+- **The control of `ENTER_ITEM`** is a `<form hx:post="@{/sales/{saleId}/lines(...)}">`
+  targeting `#register`, with text inputs `itemId` and `quantity`. The inputs carry no
+  validation attribute (`required`, `min`, `type="number"`): what makes an entry
+  acceptable is said by the use case only. `inputmode="numeric"` is a keyboard hint.
+- **A template which is only a fragment** (`checkout/sale`) is written as a whole
+  document with the fragment in its `<body>`, so that `xmlns:th` and `xmlns:hx` are
+  declared on an `<html>` tag which is never rendered.
+- A template computes nothing: line totals and the running total are `line.total()` and
+  `sale.total()`.
 - `checkout/layout` holds the `head` and `header` fragments the pages share.
 - **A sale has a URL**, `/sales/{saleId}`. The checkout lists each sale as a plain link
   to it under `REQUEST_RECOVERY`. `presentSuccessfulStartOfNewSale` adds the response
@@ -270,7 +339,15 @@ Static assets come from WebJars, referenced without a version through `th:href` 
 - **Signing in from MockMvc** — `.with(user("some-cashier").roles("CASHIER"))`, and
   `.with(csrf())` on a `POST`. `SecurityConfigIT` is where the real users sign in.
 - `ProcessSaleIT` registers a test-only `@WebController` which drives
-  `ProcessSalePresenter` directly, for a set of options no interaction produces.
+  `ProcessSalePresenter` directly, for a set of options no interaction produces (the
+  checkout and a sale, each with an empty set: no `<form`, no `hx-`).
+- `ProcessSaleIT` enters items of the real `InMemoryCatalogAdapter` (`1001` Tofu at
+  2.50, `1005` Apples at 2.99, …); an id it must not find is `9999`.
+- **A declined lock-aware block is pinned**: `ProcessSaleUseCaseTest` asserts that an
+  `OptimisticLockingError` thrown by `saveSale` is presented by `presentError` as
+  itself, with no other presentation. `PostgresPersistenceAdapterIT` produces the
+  conflict for real, with two saves made from the same loaded sale.
+- A sale which stands for a loaded one in a use case test is built with a version.
 - After renaming or deleting a test class, build with `clean`: the old `.class` stays
   in `target/test-classes` and still runs.
 

@@ -35,7 +35,7 @@ class SpringTransactionAdapterIT extends AbstractPostgresIT {
         UserId cashier = new UserId("cashier-of-committed-block");
         Sale sale = newSaleOf(cashier);
 
-        txOps.doInTransaction(() -> gatewayOps.saveNewSale(sale));
+        txOps.doInTransaction(() -> gatewayOps.saveSale(sale));
 
         assertThat(gatewayOps.findSalesOfCashier(cashier)).containsExactly(sale);
     }
@@ -47,7 +47,7 @@ class SpringTransactionAdapterIT extends AbstractPostgresIT {
         IllegalStateException fault = new IllegalStateException("after the write");
 
         assertThatThrownBy(() -> txOps.doInTransaction(() -> {
-            gatewayOps.saveNewSale(sale);
+            gatewayOps.saveSale(sale);
             throw fault;
         })).isSameAs(fault);
 

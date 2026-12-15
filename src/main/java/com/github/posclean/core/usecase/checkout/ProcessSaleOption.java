@@ -22,6 +22,12 @@ public enum ProcessSaleOption {
      * Larman's UC1, extension *b: Cashier requests the recovery of a sale they have
      * started.
      */
-    REQUEST_RECOVERY
+    REQUEST_RECOVERY,
+
+    /**
+     * Larman's UC1, steps 3 and 4 with extension 3b: Cashier enters an item identifier,
+     * and a quantity, into a sale.
+     */
+    ENTER_ITEM
 
 }

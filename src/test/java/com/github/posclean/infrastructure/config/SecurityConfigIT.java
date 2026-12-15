@@ -47,6 +47,12 @@ class SecurityConfigIT extends AbstractPostgresIT {
     }
 
     @Test
+    void secondCashierSignsInWithTheRoleOfCashier() throws Exception {
+        mockMvc.perform(formLogin().user("cashier2").password("cashier2"))
+                .andExpect(authenticated().withUsername("cashier2").withRoles("CASHIER"));
+    }
+
+    @Test
     void managerSignsInWithTheRoleOfManager() throws Exception {
         mockMvc.perform(formLogin().user("manager").password("manager"))
                 .andExpect(authenticated().withUsername("manager").withRoles("MANAGER"));

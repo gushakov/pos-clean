@@ -23,7 +23,8 @@ The fully dressed use case (main success scenario and all extensions) is in chap
 - Java 25, Spring Boot 4
 - Thymeleaf with htmx ([htmx-spring-boot](https://github.com/wimdeblauwe/htmx-spring-boot))
 - Bootstrap 5
-- Spring Security, with two in-memory users for the actors of the use case: `Cashier` and `Manager`
+- Spring Security, with in-memory users for the actors of the use case: two `Cashier`s (`cashier`, `cashier2`)
+  and a `Manager` (`manager`), each with its name as password
 - PostgreSQL, with the schema managed by Flyway
 
 ### Running locally

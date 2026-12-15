@@ -15,6 +15,7 @@ import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.web.bind.annotation.GetMapping;
 
@@ -108,8 +109,8 @@ class ProcessSaleIT extends AbstractPostgresIT {
                 .andExpect(content().string(containsString("No items yet.")))
                 // the outcome is a fragment for the page which is already there
                 .andExpect(content().string(not(containsString("<html"))))
-                // no interaction acts on a started sale yet: it shows no control
-                .andExpect(content().string(not(containsString("hx-"))))
+                // a started sale offers the entry of an item
+                .andExpect(content().string(containsString("Enter item")))
                 .andReturn().getResponse().getContentAsString();
 
         String saleId = saleIdIn(startedSale);
@@ -162,8 +163,8 @@ class ProcessSaleIT extends AbstractPostgresIT {
                 .andExpect(content().string(containsString("id=\"register\"")))
                 .andExpect(content().string(containsString("Sale <span>" + saleId + "</span>")))
                 .andExpect(content().string(containsString("No items yet.")))
-                // no interaction acts on a sale yet: it shows no control
-                .andExpect(content().string(not(containsString("hx-"))));
+                // a recovered sale offers the entry of an item, into this sale
+                .andExpect(content().string(containsString("hx-post=\"/sales/" + saleId + "/lines\"")));
     }
 
     @Test
@@ -192,7 +193,206 @@ class ProcessSaleIT extends AbstractPostgresIT {
                 .andExpect(content().string(containsString("The checkout is for cashiers")));
     }
 
+    // cashierEntersItem
+
+    @Test
+    void cashierEntersItemsWhichAreRecordedPresentedWithRunningTotalAndStillThereOnReload() throws Exception {
+        String saleId = startSaleAs("cashier-entering");
+
+        enterItem(saleId, "1001", "1", "cashier-entering")
+                .andExpect(status().isOk())
+                // the outcome is a fragment for the page which is already there
+                .andExpect(content().string(not(containsString("<html"))))
+                .andExpect(content().string(containsString("Tofu, 400 g")))
+                .andExpect(content().string(containsString("Running total")))
+                .andExpect(content().string(containsString(">2.50</td>")))
+                .andExpect(content().string(not(containsString("No items yet."))))
+                // the Cashier repeats the step: the control is there again, without
+                // what was entered and with a quantity of one
+                .andExpect(content().string(containsString("hx-post=\"/sales/" + saleId + "/lines\"")))
+                .andExpect(content().string(not(containsString("value=\"1001\""))))
+                .andExpect(content().string(containsString("value=\"1\"")));
+
+        // extension 3b: several of the same item, as one line
+        String afterSecondEntry = enterItem(saleId, "1005", "3", "cashier-entering")
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(afterSecondEntry)
+                .contains("Tofu, 400 g", "Apples, 1 kg", ">8.97</td>")
+                // 2.50 + 3 x 2.99
+                .contains("<td class=\"text-end fw-bold\">11.47</td>");
+        assertThat(afterSecondEntry.indexOf("Tofu, 400 g"))
+                .as("lines in the order of their entry")
+                .isLessThan(afterSecondEntry.indexOf("Apples, 1 kg"));
+
+        // the sale is stored: a reload shows the same lines and the same total
+        mockMvc.perform(get("/sales/" + saleId).with(cashier("cashier-entering")))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("<html")))
+                .andExpect(content().string(containsString("Tofu, 400 g")))
+                .andExpect(content().string(containsString("Apples, 1 kg")))
+                .andExpect(content().string(containsString("<td class=\"text-end fw-bold\">11.47</td>")));
+    }
+
+    @Test
+    void sameItemEnteredTwiceMakesTwoLines() throws Exception {
+        String saleId = startSaleAs("cashier-entering-twice");
+        enterItem(saleId, "1002", "1", "cashier-entering-twice");
+
+        String afterSecondEntry = enterItem(saleId, "1002", "1", "cashier-entering-twice")
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(afterSecondEntry.split("Veggie burger", -1)).hasSize(3);
+        assertThat(afterSecondEntry).contains("<td class=\"text-end fw-bold\">8.50</td>");
+    }
+
+    @Test
+    void controlToEnterItemCarriesTheCsrfTokenWhichThePostAccepts() throws Exception {
+        MockHttpSession session = new MockHttpSession();
+        String saleId = saleIdIn(mockMvc.perform(post("/sales").session(session)
+                        .with(cashier("cashier-typing")).with(csrf()))
+                .andReturn().getResponse().getContentAsString());
+        String salePage = mockMvc.perform(get("/sales/" + saleId).session(session).with(cashier("cashier-typing")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        Matcher header = CSRF_HEADER.matcher(salePage);
+        assertThat(header.find()).as("a CSRF header in: %s", salePage).isTrue();
+
+        // what htmx sends when the Cashier submits: the inputs of the form, the headers
+        // of the control
+        mockMvc.perform(post("/sales/" + saleId + "/lines").session(session).with(cashier("cashier-typing"))
+                        .header(header.group(1), header.group(2))
+                        .param("itemId", "1003").param("quantity", "2"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("Oat milk, 1 l")));
+    }
+
+    @Test
+    void itemWhichTheCatalogDoesNotKnowIsRejectedAndNothingIsRecorded() throws Exception {
+        String saleId = startSaleAs("cashier-mistyping-item");
+
+        // extension 3a: the Cashier stays on the sale, with what was typed
+        enterItem(saleId, "9999", "2", "cashier-mistyping-item")
+                .andExpect(status().is(422))
+                .andExpect(content().string(not(containsString("<html"))))
+                .andExpect(content().string(containsString("There is no item <strong>9999</strong>.")))
+                .andExpect(content().string(containsString("value=\"9999\"")))
+                .andExpect(content().string(containsString("value=\"2\"")))
+                .andExpect(content().string(containsString("hx-post=\"/sales/" + saleId + "/lines\"")));
+
+        mockMvc.perform(get("/sales/" + saleId).with(cashier("cashier-mistyping-item")))
+                .andExpect(content().string(containsString("No items yet.")))
+                .andExpect(content().string(not(containsString("There is no item"))));
+    }
+
+    @Test
+    void entryWhichIsNoItemIdWithQuantityIsRejectedAndNothingIsRecorded() throws Exception {
+        String saleId = startSaleAs("cashier-fumbling");
+
+        enterItem(saleId, "1001", "none", "cashier-fumbling")
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(not(containsString("<html"))))
+                .andExpect(content().string(containsString("Enter an item identifier and a quantity of 1 or more.")))
+                .andExpect(content().string(containsString("value=\"1001\"")))
+                .andExpect(content().string(containsString("value=\"none\"")));
+
+        enterItem(saleId, " ", "1", "cashier-fumbling")
+                .andExpect(status().isBadRequest());
+
+        // a control which sends nothing at all is answered the same way
+        mockMvc.perform(post("/sales/" + saleId + "/lines").with(cashier("cashier-fumbling")).with(csrf()))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("Enter an item identifier and a quantity of 1 or more.")));
+
+        mockMvc.perform(get("/sales/" + saleId).with(cashier("cashier-fumbling")))
+                .andExpect(content().string(containsString("No items yet.")));
+    }
+
+    @Test
+    void itemIsNotEnteredIntoTheSaleOfAnotherCashier() throws Exception {
+        String saleId = startSaleAs("cashier-owning-lines");
+
+        enterItem(saleId, "1001", "1", "cashier-intruding-lines")
+                .andExpect(status().isForbidden())
+                .andExpect(content().string(containsString("was started by another cashier")))
+                .andExpect(content().string(not(containsString("Tofu"))));
+
+        mockMvc.perform(get("/sales/" + saleId).with(cashier("cashier-owning-lines")))
+                .andExpect(content().string(containsString("No items yet.")));
+    }
+
+    @Test
+    void itemIsNotEnteredIntoSaleWhichDoesNotExist() throws Exception {
+        enterItem("NOSALE", "1001", "1", "cashier-entering-nowhere")
+                .andExpect(status().isNotFound())
+                .andExpect(content().string(containsString("There is no sale <strong>NOSALE</strong>.")));
+    }
+
+    @Test
+    void managerCannotEnterItem() throws Exception {
+        String saleId = startSaleAs("cashier-watched");
+
+        mockMvc.perform(post("/sales/" + saleId + "/lines").with(manager()).with(csrf())
+                        .param("itemId", "1001").param("quantity", "1"))
+                .andExpect(status().isForbidden())
+                .andExpect(content().string(containsString("The checkout is for cashiers")));
+    }
+
+    @Test
+    void itemIsNotEnteredWithoutTheCsrfTokenOfTheControl() throws Exception {
+        String saleId = startSaleAs("cashier-entering-without-token");
+
+        mockMvc.perform(post("/sales/" + saleId + "/lines").with(cashier("cashier-entering-without-token"))
+                        .param("itemId", "1001").param("quantity", "1"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/sales/" + saleId).with(cashier("cashier-entering-without-token")))
+                .andExpect(content().string(containsString("No items yet.")));
+    }
+
+    /*
+        A refusal is a page. Reached from a control, it must not land inside the element
+        the control targets: the answer tells htmx to replace the <main> of the page with
+        its own. Reached by navigation, the same answer is the page the browser shows.
+     */
+    @Test
+    void refusalsAreWholePagesWhichTellHtmxToReplaceThePageWhereverTheyAreReachedFrom() throws Exception {
+        String saleId = startSaleAs("cashier-owning-page");
+
+        List<MvcResult> refusals = List.of(
+                // not found, from a control and by navigation
+                enterItem("NOSALE", "1001", "1", "cashier-refused").andReturn(),
+                mockMvc.perform(get("/sales/NOSALE").with(cashier("cashier-refused"))).andReturn(),
+                // the sale of another cashier, from a control and by navigation
+                enterItem(saleId, "1001", "1", "cashier-refused").andReturn(),
+                mockMvc.perform(get("/sales/" + saleId).with(cashier("cashier-refused"))).andReturn(),
+                // not a cashier
+                mockMvc.perform(post("/sales").with(manager()).with(csrf())).andReturn(),
+                mockMvc.perform(get("/checkout").with(manager())).andReturn());
+
+        assertThat(refusals).allSatisfy(refusal -> {
+            assertThat(refusal.getResponse().getStatus()).isBetween(403, 404);
+            assertThat(refusal.getResponse().getContentAsString()).contains("<html", "<main");
+            assertThat(refusal.getResponse().getHeader("HX-Retarget")).isEqualTo("main");
+            assertThat(refusal.getResponse().getHeader("HX-Reselect")).isEqualTo("main");
+            assertThat(refusal.getResponse().getHeader("HX-Reswap")).isEqualTo("outerHTML");
+        });
+    }
+
     // the presenter renders the options it is handed, and no other control
+
+    @Test
+    void salePresentedWithoutOptionsShowsNoControl() throws Exception {
+        mockMvc.perform(get("/test/sale-without-options").with(cashier("cashier-probing")))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("Sale <span>PRB424</span>")))
+                .andExpect(content().string(containsString("No items yet.")))
+                .andExpect(content().string(not(containsString("<form"))))
+                .andExpect(content().string(not(containsString("hx-"))));
+    }
 
     @Test
     void checkoutPresentedWithoutOptionsShowsNoControl() throws Exception {
@@ -203,6 +403,17 @@ class ProcessSaleIT extends AbstractPostgresIT {
                 .andExpect(content().string(not(containsString("hx-"))))
                 // the sale is listed, but not as a link
                 .andExpect(content().string(not(containsString("href=\"/sales"))));
+    }
+
+    private String startSaleAs(String username) throws Exception {
+        return saleIdIn(mockMvc.perform(post("/sales").with(cashier(username)).with(csrf()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+    }
+
+    private ResultActions enterItem(String saleId, String itemId, String quantity, String username) throws Exception {
+        return mockMvc.perform(post("/sales/" + saleId + "/lines").with(cashier(username)).with(csrf())
+                .param("itemId", itemId).param("quantity", quantity));
     }
 
     private static String saleIdIn(String html) {
@@ -230,7 +441,7 @@ class ProcessSaleIT extends AbstractPostgresIT {
     }
 
     /**
-     * Drives the presenter directly, with a set of options no interaction produces yet.
+     * Drives the presenter directly, with a set of options no interaction produces.
      */
     @WebController
     static class PresenterProbeController {
@@ -243,8 +454,16 @@ class ProcessSaleIT extends AbstractPostgresIT {
 
         @GetMapping("/test/checkout-without-options")
         public void checkoutWithoutOptions() {
-            Sale sale = Sale.builder().id(new SaleId("PRB424")).cashierId(new UserId("cashier-probing")).build();
-            presenter.presentCheckout(List.of(sale), Set.of());
+            presenter.presentCheckout(List.of(probedSale()), Set.of());
+        }
+
+        @GetMapping("/test/sale-without-options")
+        public void saleWithoutOptions() {
+            presenter.presentSuccessfulRecovery(probedSale(), Set.of());
+        }
+
+        private static Sale probedSale() {
+            return Sale.builder().id(new SaleId("PRB424")).cashierId(new UserId("cashier-probing")).build();
         }
 
     }

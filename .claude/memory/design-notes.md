@@ -115,9 +115,10 @@ through the Cashier; there is no self-service checkout.
   makes a repeat unlikely, not impossible. `saveNewSale` inserts explicitly, so a
   repeated id fails on the key instead of overwriting the other sale, and reaches the
   Cashier as an error; nothing retries with a fresh id.
-- **Explicit insert.** A repository's `save()` cannot tell a new aggregate with an
-  assigned id from an existing one. Updating a sale, and the `@Version` which would let
-  `save()` decide, are left to the interaction which first needs them.
+- **The version tells a new sale from a loaded one.** A repository's `save()` cannot
+  tell a new aggregate with an assigned id from an existing one by its id. The first
+  slice inserted explicitly; item entry brought the `@Version` which lets `save()`
+  decide (see §Agreed for item entry), and the explicit insert went away with it.
 - **The ids carry no order.** The list of a Cashier's sales is sorted by id only to be
   stable. "Most recent first" needs a start time on the sale, which no interaction has
   required yet.
@@ -345,8 +346,8 @@ A form remains the control for an interaction which takes input, with `hx:post` 
 
 ## Agreed for item entry
 
-Design session of 2026-12-14, for `cashierEntersItem` (steps 3–4, 3a, 3b). Not written
-yet.
+Design session of 2026-12-14, for `cashierEntersItem` (steps 3–4, 3a, 3b); written on
+2026-12-15 as agreed. What exists is in `project-context-extended.md`.
 
 - **Description and price come from a port of their own, with an in-memory stub
   adapter.** The POS never writes a product, so it is no aggregate of this context and
@@ -369,6 +370,67 @@ yet.
 - One line per entry, no merging of the same item. `Money` without a currency. Line
   total and sale total are methods on the model. A malformed input (blank item id,
   quantity which is no positive integer) is an outcome of its own, apart from 3a.
+
+Decided while writing it:
+
+- **The loser of a version check is not a named outcome, and that is a choice.** A sale
+  in progress is written by its own Cashier only, so "someone else got there first" is
+  not the ordinary shape of this interaction: it takes two entries of the same Cashier
+  which overlap. The lock-aware transaction block is declined; the conflict reaches
+  `presentError` as itself, and a test pins that. The error has a type and a package of
+  its own all the same (`core.port.concurrency`): the gateway's broad catch would
+  otherwise file a lost race as a fault of the store. Resuming a suspended sale from two
+  registers is where the lock-aware block is expected.
+- **The quantity is a value object which reads what was typed.** The input port takes
+  strings: a controller parameter of type `int` would let Spring answer a mistyped
+  quantity with its own 400, an outcome no use case presented. `Quantity.parse` raises
+  the model's construction error, so the interaction has one checkpoint for "this is no
+  item id with a quantity" and catches one type.
+- **A blank quantity is malformed, not one.** Step 3 has no quantity and 3b adds it, so
+  "none means one" was tempting. The control always sends one (the form starts at 1),
+  and a default in the use case would be a second place where 1 is decided.
+- **Both rejections present the sale again**, with what was typed and the same option.
+  Larman's 3a is "signals error and rejects entry": the Cashier is still at step 3. The
+  malformed entry is loaded-then-checked for that reason, although nothing of the sale
+  is needed to see that the entry is malformed.
+- **`ItemId` is a model type before any product is.** It is stored on the line and
+  presented, and it is the key the catalog port is asked with.
+- **No validation attribute on the inputs.** `required` or `min="1"` would state the
+  rule of the malformed entry a second time, in the browser, which is the duplication
+  this project exists to avoid, and would make that outcome unreachable from the page.
+- **The prologue is written twice.** Actor, sale id, load and ownership are the same
+  statements in `cashierRequestsRecovery` and `cashierEntersItem`. They were left
+  inline: each is a checkpoint which presents and returns, and a helper which presents
+  hides an outcome of the interaction. To look at again when a third interaction
+  repeats it (the subcase thread).
+
+## Why a refusal says itself that it is a page
+
+Decided on 2026-12-15, with item entry: "sale not found", "sale of another cashier"
+and "not a cashier" are now reached from a control too, where htmx puts the answer
+into the element the control targets, and a page would land inside `#register`.
+
+The three refusals stay pages and add three response headers, `HX-Retarget`,
+`HX-Reselect` and `HX-Reswap`: htmx takes the `<main>` of the answer and replaces the
+`<main>` of the page with it. A browser which navigates ignores them.
+
+- **The control declaring it (`hx-status:403="target:…"`)** was the alternative, and
+  htmx 4 has it. Rejected: every control would repeat the routing of every refusal, and
+  a control added later without it would put a page inside a page. With the headers the
+  rule is written once, with the outcome it belongs to.
+- **The presenter reading `HX-Request`** to send a fragment or a page would break the
+  rule that the presenter method decides page or fragment and reads no request header,
+  and would give one outcome two renderings.
+- **A redirect to the URL of the sale**, which then answers 404, chains two
+  interactions for one step, as rejected for starting a sale.
+- **`HX-Reselect` rather than swapping the whole document into `body`**: how htmx 4
+  treats a response with `<html>` and `<head>` was not found in its documentation, and
+  selecting `<main>` does not depend on it.
+- The address bar is left alone: the URL the Cashier is on answers the same refusal on
+  a reload.
+
+Not seen in a browser yet (see §Open threads): the headers are asserted on the
+responses, their effect on a 4xx answer in htmx 4 is read from its documentation.
 
 ## Why a refused actor is a named outcome
 
@@ -400,6 +462,14 @@ htmx/Thymeleaf presentation; this project is where those conventions get worked 
 First observations from `ProcessSaleUseCase`: the four-step shape of an interaction
 which writes fits `cashierStartsNewSale` without adjustment, and the transaction port
 needed one method (`doInTransaction(Runnable)`), no flag and no result.
+
+After `cashierEntersItem`, the first load-guard-mutate interaction: the four-step shape
+still fits without adjustment and the transaction port is unchanged, the declined
+lock-aware block included. Behaviour reached the model exactly where the notes said it
+would (`recordLine`, the two totals), and the use case body is checkpoints and one
+builder call. The first boundary object (`CatalogItem`) cost nothing: it stops at the
+use case because the line is what is presented. What did not come out clean is the
+prologue repeated across interactions which load a sale (§Agreed for item entry).
 
 ### Is UC1 a good exercise for Clean DDD? (assessment of 2026-12-14)
 
@@ -462,16 +532,11 @@ result to write about.
   becomes "my sale in progress, at most one" (recovery, `*b`) plus the suspended sales
   (resume, 1a). To decide with the lifecycle slice; it also decides what "list of
   sales" means, which Larman does not have.
-- **A sale is a dead end.** A started or recovered sale is presented with an empty set
-  of options, since no interaction acts on a sale yet, and its page has no control
-  which leads back to the landing page: the Cashier uses the browser. Item entry gives
-  the sale its first option. Whether leaving a sale for the landing page is an option
-  (a constant for `cashierVisitsCheckout`) belongs with the one-sale-per-cashier
-  thread.
-- **A named refusal reached from a control.** Not found and "started by another
-  cashier" are pages, which is right for navigation. Item entry will reach the same
-  outcomes from an htmx request, where a page lands inside `#register`. Same question
-  as "Errors under htmx" below.
+- **A sale cannot be left.** A sale offers the entry of an item and nothing else; its
+  page, and the pages of the three refusals, have no control which leads back to the
+  landing page: the Cashier uses the browser. Whether leaving a sale for the landing
+  page is an option (a constant for `cashierVisitsCheckout`) belongs with the
+  one-sale-per-cashier thread.
 - **Manager override (`*a`).** A single-use grant given at the Cashier's register is
   proposed in §Cut of UC1 into interactions, and Larman's variation `*a` (an
   authorization code typed on the keyboard) supports it. Open: the name
@@ -487,17 +552,21 @@ result to write about.
   decides the write, while the methodology puts the transaction block before external
   calls. Larman's display-then-confirm steps give a persisted pending payment first, but
   "approved and not recorded" remains possible and needs a decision.
-- **Errors under htmx.** `presentError` answers 500 with the error fragment, and the
-  refusal of a non-Cashier answers 403 with a whole page. htmx 4 swaps every response
-  except 204 and 304, error statuses included (htmx 2 did not), so both land in the
-  target of the control which sent the request. Whether that is the right place, and
-  whether a refusal should be a fragment for an htmx request, is not designed yet
-  (`hx-status` gives a target per status).
-- **Reload and back button are not confirmed in a browser.** Seen in a browser on
-  2026-12-15: the control posts as an htmx `fetch`, the started sale replaces the
-  content of `#register` in place and the address bar changes to the URL of the sale.
-  Nobody has yet watched a reload show the sale, or the back button return to the
-  landing page.
+- **`presentError` under htmx.** `presentError` answers 500 with the error fragment.
+  htmx 4 swaps every response except 204 and 304, error statuses included (htmx 2 did
+  not), so reached from a control the fragment replaces the content of `#register`:
+  the sale disappears behind "something went wrong" until a reload. That is also what
+  the loser of two overlapping entries sees. Whether the error belongs elsewhere on
+  the page is not designed; the refusals are (§Why a refusal says itself that it is a
+  page).
+- **Not confirmed in a browser.** Seen on 2026-12-15: the control posts as an htmx
+  `fetch`, the started sale replaces the content of `#register` in place and the
+  address bar changes to the URL of the sale. Nobody has yet watched: a reload show the
+  sale, or the back button return to the landing page; a refusal reached from a
+  control replace `<main>` (it needs a stale page: a sale of another Cashier, or a
+  Manager signed in on a second tab); a rejected entry (422, 400) swapped like a
+  recorded one; the item field take the focus again after each swap (`autofocus` is on
+  the input, and what htmx 4 does with it after a swap was not checked).
 - **External systems.** Accounting, Inventory, tax calculator and Payment Authorization
   Service are driven ports; whether they get stub adapters only is undecided.
 
