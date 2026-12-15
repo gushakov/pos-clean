@@ -200,9 +200,22 @@ Options to controls:
   `th:if="${options.contains('START_NEW_SALE')}"`, and shows no control otherwise.
   `ProcessSaleIT` renders the checkout with an empty set and asserts that the page has
   no `<form` and no `hx-` attribute.
-- A control is a `<form th:action=... method="post">` (which gives it the CSRF token)
-  carrying `th:attr="hx-post=@{...}"`, `hx-target` and `hx-swap`. URLs are written in
-  templates and controller mappings only.
+- A control without input is a `<button type="button" hx:post="@{...}">` with
+  `hx-target` and `hx-swap`, and no form. `hx:post` (a colon) belongs to the Thymeleaf
+  dialect of `htmx-spring-boot-thymeleaf`: it resolves the URL expression and adds the
+  CSRF token to the control, as an `hx-headers` attribute holding the header name and
+  the token (`ProcessSaleIT` posts with what it reads there); the same holds for
+  `hx:put`, `hx:patch` and `hx:delete`. A control with inputs is a `<form>` carrying
+  `hx:post`, without `th:action` or `method`. URLs are written in templates and
+  controller mappings only.
+- An attribute whose value starts with `#` keeps the hyphen (`hx-target="#register"`):
+  in an `hx:` attribute Thymeleaf reads `#` as a message key.
+- A template which uses `hx:` attributes declares
+  `xmlns:hx="https://github.com/wimdeblauwe/htmx-spring-boot"` on its `<html>` tag. The
+  URI is arbitrary (the dialect is matched by its prefix) and only binds the prefix for
+  an IDE. Unlike `xmlns:th`, it is not stripped: it stays on the `<html>` tag of the
+  served page, where a browser ignores it.
+- No control works without htmx: the answer to a control is a fragment.
 - **Page or fragment.** An outcome reached by navigation (a link, a reload, a typed
   address) is a page: `checkout/checkout`, `checkout/sale-page`, the three refusals. The
   outcome of a control of a page which is already there is a fragment
