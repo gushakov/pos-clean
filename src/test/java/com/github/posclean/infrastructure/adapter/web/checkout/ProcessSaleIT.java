@@ -12,6 +12,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -42,6 +43,12 @@ class ProcessSaleIT extends AbstractPostgresIT {
 
     static final Pattern SALE_ID = Pattern.compile("Sale <span>([2-9A-Z]{6})</span>");
 
+    /**
+     * The one header in the {@code hx-headers} of a control: its name, then its value.
+     */
+    static final Pattern CSRF_HEADER = Pattern.compile(
+            "hx-headers=\"\\{(?:&quot;|')([^&']+)(?:&quot;|')\\s*:\\s*(?:&quot;|')([^&']+)(?:&quot;|')}\"");
+
     @Autowired
     MockMvc mockMvc;
 
@@ -61,8 +68,27 @@ class ProcessSaleIT extends AbstractPostgresIT {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
                 .andExpect(content().string(containsString("Start a new sale")))
                 .andExpect(content().string(containsString("hx-post=\"/sales\"")))
-                .andExpect(content().string(containsString("name=\"_csrf\"")))
+                // the control is no form: its CSRF token travels as a request header
+                .andExpect(content().string(containsString("hx-headers=")))
+                .andExpect(content().string(not(containsString("<form"))))
                 .andExpect(content().string(containsString("You have not started a sale yet.")));
+    }
+
+    @Test
+    void controlToStartNewSaleCarriesTheCsrfTokenWhichThePostAccepts() throws Exception {
+        MockHttpSession session = new MockHttpSession();
+        String checkout = mockMvc.perform(get("/checkout").session(session).with(cashier("cashier-clicking")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        Matcher header = CSRF_HEADER.matcher(checkout);
+        assertThat(header.find()).as("a CSRF header in: %s", checkout).isTrue();
+
+        // what htmx sends when the Cashier clicks: the headers of the control, no parameter
+        mockMvc.perform(post("/sales").session(session).with(cashier("cashier-clicking"))
+                        .header(header.group(1), header.group(2)))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("No items yet.")));
     }
 
     @Test
@@ -70,7 +96,7 @@ class ProcessSaleIT extends AbstractPostgresIT {
         mockMvc.perform(get("/checkout").with(manager()))
                 .andExpect(status().isForbidden())
                 .andExpect(content().string(containsString("The checkout is for cashiers")))
-                .andExpect(content().string(not(containsString("<form"))));
+                .andExpect(content().string(not(containsString("hx-"))));
     }
 
     // cashierStartsNewSale
@@ -83,7 +109,7 @@ class ProcessSaleIT extends AbstractPostgresIT {
                 // the outcome is a fragment for the page which is already there
                 .andExpect(content().string(not(containsString("<html"))))
                 // no interaction acts on a started sale yet: it shows no control
-                .andExpect(content().string(not(containsString("<form"))))
+                .andExpect(content().string(not(containsString("hx-"))))
                 .andReturn().getResponse().getContentAsString();
 
         String saleId = saleIdIn(startedSale);
@@ -108,7 +134,7 @@ class ProcessSaleIT extends AbstractPostgresIT {
     }
 
     @Test
-    void saleIsNotStartedWithoutTheCsrfTokenOfTheForm() throws Exception {
+    void saleIsNotStartedWithoutTheCsrfTokenOfTheControl() throws Exception {
         mockMvc.perform(post("/sales").with(cashier("cashier-without-token")))
                 .andExpect(status().isForbidden());
 
@@ -137,7 +163,7 @@ class ProcessSaleIT extends AbstractPostgresIT {
                 .andExpect(content().string(containsString("Sale <span>" + saleId + "</span>")))
                 .andExpect(content().string(containsString("No items yet.")))
                 // no interaction acts on a sale yet: it shows no control
-                .andExpect(content().string(not(containsString("<form"))));
+                .andExpect(content().string(not(containsString("hx-"))));
     }
 
     @Test

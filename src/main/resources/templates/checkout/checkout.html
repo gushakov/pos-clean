@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org"
+      xmlns:hx="https://github.com/wimdeblauwe/htmx-spring-boot">
 <head th:replace="~{checkout/layout :: head}">
     <title>Checkout</title>
 </head>
@@ -12,12 +13,12 @@
     <div id="register">
 
         <!-- Controls: one per option handed to the presenter, none otherwise. -->
-        <form th:if="${options.contains('START_NEW_SALE')}"
-              th:action="@{/sales}" method="post"
-              th:attr="hx-post=@{/sales}" hx-target="#register" hx-swap="innerHTML"
-              class="mb-4">
-            <button type="submit" class="btn btn-primary btn-lg">Start a new sale</button>
-        </form>
+        <!-- hx:post, with a colon: the htmx dialect writes the URL and adds the CSRF
+             token to the request headers of the control. -->
+        <div th:if="${options.contains('START_NEW_SALE')}" class="mb-4">
+            <button type="button" hx:post="@{/sales}" hx-target="#register" hx-swap="innerHTML"
+                    class="btn btn-primary btn-lg">Start a new sale</button>
+        </div>
 
         <section>
             <h2 class="h5">Your sales</h2>

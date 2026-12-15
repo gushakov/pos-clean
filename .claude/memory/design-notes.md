@@ -326,6 +326,23 @@ refused by name, and the presenter is handed its id only. Telling the two apart
 discloses that the id exists; for a point of sale that is help for the Manager, not a
 leak. A string which is no id is presented as not found: it names no sale.
 
+## Why a control uses the `hx:` dialect and not a form
+
+Decided on 2026-12-15. The first control was a `<form th:action method="post">` carrying
+`th:attr="hx-post=..."`. The form was there for one reason: Thymeleaf puts the CSRF
+token in a form which has `th:action`. It cost a URL written twice, and `th:action`
+promised a fallback without htmx which does not exist, since the answer is a fragment.
+
+- **The dialect of `htmx-spring-boot-thymeleaf`** adds the token to the element which
+  has `hx:post`, form or not, so a control without input is a button.
+- **`hx-headers:inherited` on `<html>`**, the way of the htmx 4 documentation, was
+  rejected: the token would be on every page and sent with every request, `GET`
+  included, and a page presented with no option would still carry an htmx attribute.
+  With the dialect the token is on the control, so "no option, no `hx-`" stays testable.
+- **A listener on `htmx:config:request`** is client script.
+
+A form remains the control for an interaction which takes input, with `hx:post` on it.
+
 ## Agreed for item entry
 
 Design session of 2026-12-14, for `cashierEntersItem` (steps 3–4, 3a, 3b). Not written
@@ -476,12 +493,11 @@ result to write about.
   target of the control which sent the request. Whether that is the right place, and
   whether a refusal should be a fragment for an htmx request, is not designed yet
   (`hx-status` gives a target per status).
-- **The htmx swap is not confirmed in a browser.** The checkout page was seen in a
-  browser with the sales started from it (2026-12-14), so the control posts and the
-  sale is saved. That the started sale replaces the content of `#register` in place is
-  covered only by the HTML the integration tests read. The same holds for the pushed
-  URL: the tests read the `HX-Push-Url` header, nobody has yet watched the address bar
-  change, a reload show the sale, or the back button return to the landing page.
+- **Reload and back button are not confirmed in a browser.** Seen in a browser on
+  2026-12-15: the control posts as an htmx `fetch`, the started sale replaces the
+  content of `#register` in place and the address bar changes to the URL of the sale.
+  Nobody has yet watched a reload show the sale, or the back button return to the
+  landing page.
 - **External systems.** Accounting, Inventory, tax calculator and Payment Authorization
   Service are driven ports; whether they get stub adapters only is undecided.
 
