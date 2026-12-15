@@ -565,8 +565,42 @@ The three refusals stay pages and add three response headers, `HX-Retarget`,
 - The address bar is left alone: the URL the Cashier is on answers the same refusal on
   a reload.
 
-Not seen in a browser yet (see §Open threads): the headers are asserted on the
-responses, their effect on a 4xx answer in htmx 4 is read from its documentation.
+Seen in a browser by navigation only, where the headers are on the response and
+ignored. Their effect when a refusal is reached from a control is still read from the
+documentation of htmx 4: today no control can reach one (see §Open threads).
+
+## Why a stale page is told to reload, and by whom
+
+Found in the browser smoke run of 2026-12-15 and decided the same day. A tab showed a
+sale of one Cashier; another Cashier signed in from a second tab; the form of the first
+tab then answered with Boot's error page (403), swapped into the sale card. Signing in
+gives the session another CSRF token, the control still carried the old one, and the
+CSRF filter refused the request before any controller. An expired session ends the same
+way, and that is the ordinary case: a Cashier who comes back to the checkout.
+
+- **The handler calls no use case.** Nothing reached the application: the filter chain
+  could not tell that the request came from a page rendered for this session. That is
+  the tier of authentication, which already sends a visitor to the login form with no
+  use case behind it. A use case called from there would have no actor it can trust,
+  nothing to decide, and the handler would need the URL mapping to pick one.
+- **It presents nothing either.** The page the Cashier should see ("started by another
+  cashier", in the case found) needs the sale loaded and its owner compared, which is
+  the subcase's work. A handler which did that would be a second, unguarded way into
+  the core.
+- **It tells htmx to load the page again** (`HX-Refresh`). The reload is a plain `GET`
+  and a real interaction, `cashierRequestsRecovery`, which presents what the user is
+  now entitled to: the refusal of another Cashier's sale, the refusal of a user who is
+  no Cashier, the login form and then the sale, or the sale with a fresh token. It is
+  Larman's `*b` in the small: the page is lost, and the state is recovered from what is
+  stored. It is not the chaining rejected for starting a sale: the first request never
+  became an interaction.
+- **A handler of our own, not the library's.** `htmx-spring-boot` ships
+  `HxRedirectToPageAccessDeniedHandler`, which answers a missing token only (the
+  session is gone). The case found is an invalid token: the session has one, the page
+  carries another. Ours answers both, in a dozen lines.
+- **What is lost** is what the Cashier had typed into the form.
+- **Every URL a page can be on answers a `GET`**, which was already required for
+  htmx 4's history; the reload relies on the same property.
 
 ## Why a refused actor is a named outcome
 
@@ -722,18 +756,31 @@ result to write about.
   the loser of two overlapping entries sees. Whether the error belongs elsewhere on
   the page is not designed; the refusals are (§Why a refusal says itself that it is a
   page).
-- **Not confirmed in a browser.** Seen on 2026-12-15: the control posts as an htmx
-  `fetch`, the started sale replaces the content of `#register` in place and the
-  address bar changes to the URL of the sale. Nobody has yet watched: a reload show the
-  sale, or the back button return to the landing page; a refusal reached from a
-  control replace `<main>` (it needs a stale page: a sale of another Cashier, or a
-  Manager signed in on a second tab); a rejected entry (422, 400) swapped like a
-  recorded one; the item field take the focus again after each swap (`autofocus` is on
-  the input, and what htmx 4 does with it after a swap was not checked). Added with
-  the end of item entry, and resting on the same reading of htmx 4: the 409 of a step
-  which is not offered swapped into `#register` (two tabs on one sale: end item entry
-  in the first, enter an item in the second). A smoke run in a browser is planned for
-  all of these.
+- **Confirmed in a browser, and not.** Smoke run of 2026-12-15 (Firefox), seen: a
+  control posts as an htmx `fetch`; a started sale replaces the content of `#register`
+  and the address bar takes the URL of the sale; a reload shows the sale and the back
+  button returns to the landing page; rejected entries (422, 400) and the step which is
+  not offered (409, two tabs on one sale) are swapped in place like a recorded entry;
+  the item field has the focus again after a swap; the end of item entry shows
+  subtotal, tax and total and no control; a refusal reached by navigation is the page,
+  with its three `HX-*` headers on the response; the control of a tab whose user has
+  changed makes the tab reload and land on the refusal page (`HX-Refresh` on a 403 is
+  honoured by htmx 4). Not seen: a refusal reached from a control replacing `<main>`.
+- **The refusals cannot be reached from a control today, except by a forged request.**
+  A change of user changes the CSRF token, so a stale tab never gets as far as the use
+  case (§Why a stale page is told to reload, and by whom). They become reachable within
+  one session when a sale can change owner or disappear (resume, cancel). Until then
+  the `HX-Retarget` design is asserted on responses only.
+- **How much of the sale an outcome replaces.** Raised in the smoke run: a rejected
+  entry answers the whole sale card when only the message is new. It was chosen (one
+  fragment for every outcome of a control, and any answer heals a page whose lines are
+  stale), at the price of sending the lines again. The alternative, a message slot
+  which a rejection alone targets, is the same question as where `presentError` lands;
+  to decide as one.
+- **An htmx `GET` with an expired session.** Every control is a `POST` and is refused
+  at the CSRF check first. htmx 4 requests the URL again on back and forward; with an
+  expired session that request meets the login redirect, not the stale-page handler.
+  Not looked at; the library has `HxRedirectToPageAuthenticationEntryPoint` for it.
 - **External systems.** Accounting, Inventory, tax calculator and Payment Authorization
   Service are driven ports; whether they get stub adapters only is undecided.
 

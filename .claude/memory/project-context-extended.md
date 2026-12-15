@@ -217,6 +217,15 @@ its default `/logout` page). It also declares the three in-memory users, `cashie
 password. The second Cashier exists so that the "sale of another cashier" refusal can be
 reached in a browser.
 
+**A control whose CSRF token is no longer the session's** (the session expired, or
+another user signed in since the page was rendered) is refused by the CSRF filter
+before any controller. `StalePageAccessDeniedHandler`, set through
+`exceptionHandling().accessDeniedHandler(...)`, answers such a request with 403, the
+header `HX-Refresh: true` and no body, when it is a `CsrfException` (missing or invalid
+token) on a request carrying `HX-Request`. htmx then reloads the page it is on. Every
+other denial, and every request htmx did not make, goes to Spring Security's default
+handler. The handler presents nothing and calls no use case.
+
 The filter chain decides authentication only. The actor of an interaction is asserted
 in the use case, through `SecurityOperationsOutputPort`:
 
@@ -388,7 +397,8 @@ Options to controls:
 - htmx 4 keeps no snapshot of a page: on back and forward it requests the URL again, so
   every URL it is told to push must answer a `GET` with a page.
 - htmx 4: an attribute is inherited by child elements only when written with
-  `:inherited`, and every response except 204 and 304 is swapped, error statuses
+  `:inherited`; a response with `HX-Refresh: true` reloads the page and swaps nothing,
+  whatever its status; and every response except 204 and 304 is swapped, error statuses
   included.
 
 Static assets come from WebJars, referenced without a version through `th:href` /
@@ -443,6 +453,11 @@ Static assets come from WebJars, referenced without a version through `th:href` 
   the session's.
 - **The figures of `ProcessSaleIT` after item entry** are those of the real stub
   calculator: 8 % of the subtotal.
+- **A stale page in a test** — `SecurityConfigIT` signs two users in on one
+  `MockHttpSession` through the real login form (`GET /login` for its `_csrf` value,
+  then `POST /login`): signing in gives the session another token, so the header read
+  from a page rendered before is refused. `csrf().useInvalidToken()` gives the same
+  refusal without the scenario. An htmx request is one with the header `HX-Request`.
 - `ProcessSaleIT` registers a test-only `@WebController` which drives
   `ProcessSalePresenter` directly, for a set of options no interaction produces (the
   checkout and a sale, each with an empty set: no `<form`, no `hx-`).

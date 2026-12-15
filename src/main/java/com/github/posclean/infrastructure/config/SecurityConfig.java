@@ -22,6 +22,11 @@ public class SecurityConfig {
      *
      * <p>Only authentication is decided here. Which actor may perform an interaction is
      * asserted by the use case.
+     *
+     * <p>A request the chain refuses never reaches a use case. The one refusal a Cashier
+     * meets in ordinary use is that of a control whose CSRF token is no longer the
+     * session's: see {@link StalePageAccessDeniedHandler}. The CSRF filter takes its
+     * handler from the exception handling configured here.
      */
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
@@ -29,6 +34,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers("/", "/webjars/**").permitAll()
                         .anyRequest().authenticated())
+                .exceptionHandling(handling -> handling
+                        .accessDeniedHandler(new StalePageAccessDeniedHandler()))
                 .formLogin(Customizer.withDefaults());
         return http.build();
     }

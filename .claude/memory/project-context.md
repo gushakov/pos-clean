@@ -32,7 +32,7 @@ htmx + Thymeleaf UI. Tutorial/showcase, not production.
 | Web | Spring MVC (`spring-boot-starter-webmvc`), Thymeleaf |
 | htmx | 4.0.2 (WebJar) + `htmx-spring-boot-thymeleaf` 6.0.1 |
 | Styling | Bootstrap 5.3.8 (WebJar, `webjars-locator-lite` for version-less URLs) |
-| Security | Spring Security, form login, two in-memory users; `thymeleaf-extras-springsecurity6` |
+| Security | Spring Security, form login, three in-memory users; `thymeleaf-extras-springsecurity6` |
 | Lombok | Boot-managed, annotation processor configured |
 | Tests | JUnit 5, `spring-boot-starter-webmvc-test`, `-security-test`, ArchUnit 1.5.1, Testcontainers (PostgreSQL) for `*IT` |
 | Database | PostgreSQL 15.12 from `docker-compose.yaml` (host port **5433**, database `poscleandb`) |
@@ -66,7 +66,7 @@ Root package `com.github.posclean` (holds `PosCleanApplication`).
 | `core.usecase.welcome` | `WelcomeInputPort`, `WelcomeUseCase`, `WelcomePresenterOutputPort` |
 | `core.usecase.checkout` | `ProcessSaleInputPort`, `ProcessSaleUseCase`, `ProcessSalePresenterOutputPort`, `ProcessSaleOption` |
 | `core.usecase.continuesale` | subcase: `ContinueSaleSubcase`, `ContinueSalePresenterOutputPort` |
-| `infrastructure.config` | `UseCaseConfig` (composition root), `SecurityConfig` (filter chain, users) |
+| `infrastructure.config` | `UseCaseConfig` (composition root), `SecurityConfig` (filter chain, users), `StalePageAccessDeniedHandler` |
 | `infrastructure.adapter.web` | `@WebController`, `ViewRenderer`, `AbstractWebPresenter` |
 | `infrastructure.adapter.web.welcome` | `WelcomeController`, `WelcomePresenter` |
 | `infrastructure.adapter.web.checkout` | `ProcessSaleController`, `ProcessSalePresenter` |
