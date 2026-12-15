@@ -2,10 +2,7 @@ package com.github.posclean.core.usecase.checkout;
 
 import com.github.posclean.core.model.item.ItemId;
 import com.github.posclean.core.model.money.Money;
-import com.github.posclean.core.model.sale.Quantity;
-import com.github.posclean.core.model.sale.Sale;
-import com.github.posclean.core.model.sale.SaleId;
-import com.github.posclean.core.model.sale.SaleLine;
+import com.github.posclean.core.model.sale.*;
 import com.github.posclean.core.model.user.UserId;
 import com.github.posclean.core.port.catalog.CatalogItem;
 import com.github.posclean.core.port.catalog.CatalogOperationsOutputPort;
@@ -15,6 +12,7 @@ import com.github.posclean.core.port.persistence.PersistenceGatewayOutputPort;
 import com.github.posclean.core.port.persistence.PersistenceOperationsError;
 import com.github.posclean.core.port.security.InsufficientPrivilegesError;
 import com.github.posclean.core.port.security.SecurityOperationsOutputPort;
+import com.github.posclean.core.port.tax.TaxOperationsOutputPort;
 import com.github.posclean.core.port.transaction.TransactionOperationsError;
 import com.github.posclean.core.port.transaction.TransactionOperationsOutputPort;
 import com.github.posclean.core.usecase.SubcaseAlreadyPresented;
@@ -64,6 +62,9 @@ class ProcessSaleUseCaseTest {
 
     @Mock
     CatalogOperationsOutputPort catalogOps;
+
+    @Mock
+    TaxOperationsOutputPort taxOps;
 
     @Mock
     IdsOperationsOutputPort idsOps;
@@ -249,7 +250,8 @@ class ProcessSaleUseCaseTest {
         InOrder order = inOrder(continueSale, txOps, presenter);
         order.verify(continueSale).cashierContinuesSale("7K3QWD");
         order.verify(txOps).doInTransaction(any(Runnable.class));
-        order.verify(presenter).presentSuccessfulEntryOfItem(saved, Set.of(ENTER_ITEM));
+        // with its first line the sale also offers the end of item entry
+        order.verify(presenter).presentSuccessfulEntryOfItem(saved, Set.of(ENTER_ITEM, END_ITEM_ENTRY));
         verifyNoMoreInteractions(presenter);
     }
 
@@ -392,9 +394,191 @@ class ProcessSaleUseCaseTest {
         verifyNoInteractions(catalogOps, txOps);
     }
 
+    /*
+        The guard. A sale which awaits payment does not offer the entry of an item: the
+        page the entry came from shows the sale as it no longer is. The sale is
+        presented as it is stored, with the options it has now.
+     */
+    @Test
+    void cashierEntersItem_saleDoesNotOfferTheEntryOfAnItem_presentsTheSaleAsItIsAndLooksNothingUp() {
+        Sale awaitingPayment = saleAwaitingPayment();
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(awaitingPayment);
+
+        useCase.cashierEntersItem("7K3QWD", "1001", "1");
+
+        verify(presenter).presentErrorIfOptionIsNotOffered(awaitingPayment, ENTER_ITEM, Set.of());
+        verifyNoMoreInteractions(presenter);
+        verifyNoInteractions(catalogOps, txOps, gatewayOps);
+    }
+
+    // availability before admissibility: what was typed is not even read
+    @Test
+    void cashierEntersItem_saleDoesNotOfferTheEntryOfAnItem_isNotPresentedAsMalformedEntry() {
+        Sale awaitingPayment = saleAwaitingPayment();
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(awaitingPayment);
+
+        useCase.cashierEntersItem("7K3QWD", " ", "none");
+
+        verify(presenter).presentErrorIfOptionIsNotOffered(awaitingPayment, ENTER_ITEM, Set.of());
+        verifyNoMoreInteractions(presenter);
+    }
+
+    // cashierEndsItemEntry
+
+    @Test
+    void cashierEndsItemEntry_storesTheTaxOfTheCalculatorThenPresentsTheSaleAwaitingPayment() {
+        Sale sale = saleWithTofu();
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(sale);
+        when(taxOps.calculateTax(sale)).thenReturn(money("0.20"));
+
+        useCase.cashierEndsItemEntry("7K3QWD");
+
+        Sale saved = savedSale();
+        assertThat(saved).isEqualTo(sale);
+        // saved in the state it was loaded in: the store checks that nothing was written since
+        assertThat(saved.getVersion()).isEqualTo(sale.getVersion());
+        assertThat(saved.getStatus()).isEqualTo(SaleStatus.AWAITING_PAYMENT);
+        // what came from outside is stored as it was given
+        assertThat(saved.getTax()).isEqualTo(money("0.20"));
+        assertThat(saved.getLines()).isEqualTo(sale.getLines());
+        assertThat(saved.totalWithTax()).isEqualTo(money("2.70"));
+
+        // the calculator is asked before the block and not inside it, the write commits
+        // before the outcome is presented, and a sale awaiting payment offers nothing yet
+        InOrder order = inOrder(continueSale, taxOps, txOps, presenter);
+        order.verify(continueSale).cashierContinuesSale("7K3QWD");
+        order.verify(taxOps).calculateTax(sale);
+        order.verify(txOps).doInTransaction(any(Runnable.class));
+        order.verify(presenter).presentSuccessfulEndOfItemEntry(saved, Set.of());
+        verifyNoMoreInteractions(presenter);
+    }
+
+    // there is nothing to pay for: the step is not offered, and the sale still takes items
+    @Test
+    void cashierEndsItemEntry_saleWithoutLine_presentsTheSaleAsItIsAndCalculatesNoTax() {
+        Sale sale = saleOf(CASHIER);
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(sale);
+
+        useCase.cashierEndsItemEntry("7K3QWD");
+
+        verify(presenter).presentErrorIfOptionIsNotOffered(sale, END_ITEM_ENTRY, Set.of(ENTER_ITEM));
+        verifyNoMoreInteractions(presenter);
+        verifyNoInteractions(taxOps, txOps, gatewayOps);
+    }
+
+    @Test
+    void cashierEndsItemEntry_itemEntryHasEndedAlready_presentsTheSaleAsItIsAndCalculatesNoTax() {
+        Sale awaitingPayment = saleAwaitingPayment();
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(awaitingPayment);
+
+        useCase.cashierEndsItemEntry("7K3QWD");
+
+        verify(presenter).presentErrorIfOptionIsNotOffered(awaitingPayment, END_ITEM_ENTRY, Set.of());
+        verifyNoMoreInteractions(presenter);
+        verifyNoInteractions(taxOps, txOps, gatewayOps);
+    }
+
+    @Test
+    void cashierEndsItemEntry_subcaseHasPresentedRefusal_presentsNothingMoreAndSavesNothing() {
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenThrow(new SubcaseAlreadyPresented());
+
+        useCase.cashierEndsItemEntry("7K3QWD");
+
+        verifyNoInteractions(presenter, taxOps, gatewayOps, txOps);
+    }
+
+    @Test
+    void cashierEndsItemEntry_subcaseFails_presentsOnlyTheError() {
+        PersistenceOperationsError fault = new PersistenceOperationsError("store is down", null);
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenThrow(fault);
+
+        useCase.cashierEndsItemEntry("7K3QWD");
+
+        verify(presenter).presentError(fault);
+        verifyNoMoreInteractions(presenter);
+        verifyNoInteractions(taxOps, txOps);
+    }
+
+    // the port declares no error yet (extension 5a): whatever the calculator throws is
+    // an unforeseen fault, and item entry has not ended
+    @Test
+    void cashierEndsItemEntry_calculatorFails_presentsOnlyTheErrorAndSavesNothing() {
+        RuntimeException fault = new RuntimeException("calculator is down");
+        Sale sale = saleWithTofu();
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(sale);
+        when(taxOps.calculateTax(sale)).thenThrow(fault);
+
+        useCase.cashierEndsItemEntry("7K3QWD");
+
+        verify(presenter).presentError(fault);
+        verifyNoMoreInteractions(presenter);
+        verifyNoInteractions(txOps, gatewayOps);
+    }
+
+    /*
+        An item entered since the sale was loaded: the tax was calculated for lines the
+        sale no longer has. The version check refuses the save; as for an item entry,
+        the conflict is no outcome this interaction names.
+     */
+    @Test
+    void cashierEndsItemEntry_saleWasWrittenSinceItWasLoaded_presentsOnlyTheConflictAsError() {
+        OptimisticLockingError conflict = new OptimisticLockingError("written by another save", null);
+        Sale sale = saleWithTofu();
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(sale);
+        when(taxOps.calculateTax(sale)).thenReturn(money("0.20"));
+        doThrow(conflict).when(gatewayOps).saveSale(any(Sale.class));
+
+        useCase.cashierEndsItemEntry("7K3QWD");
+
+        verify(presenter).presentError(conflict);
+        verifyNoMoreInteractions(presenter);
+    }
+
+    @Test
+    void cashierEndsItemEntry_faultInsideTransaction_presentsOnlyTheError() {
+        PersistenceOperationsError fault = new PersistenceOperationsError("cannot save", null);
+        Sale sale = saleWithTofu();
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(sale);
+        when(taxOps.calculateTax(sale)).thenReturn(money("0.20"));
+        doThrow(fault).when(gatewayOps).saveSale(any(Sale.class));
+
+        useCase.cashierEndsItemEntry("7K3QWD");
+
+        verify(presenter).presentError(fault);
+        verifyNoMoreInteractions(presenter);
+    }
+
+    @Test
+    void cashierEndsItemEntry_transactionDoesNotCommit_presentsOnlyTheError() {
+        TransactionOperationsError fault = new TransactionOperationsError("cannot commit", null);
+        Sale sale = saleWithTofu();
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(sale);
+        when(taxOps.calculateTax(sale)).thenReturn(money("0.20"));
+        doThrow(fault).when(txOps).doInTransaction(any(Runnable.class));
+
+        useCase.cashierEndsItemEntry("7K3QWD");
+
+        verify(presenter).presentError(fault);
+        verifyNoMoreInteractions(presenter);
+    }
+
     // a sale as the store hands it over: saved before, so with a version
     private Sale saleOf(UserId cashierId) {
         return Sale.builder().id(SALE_ID).cashierId(cashierId).version(0).build();
+    }
+
+    // in item entry, with one line of 2.50
+    private Sale saleWithTofu() {
+        return saleOf(CASHIER).recordLine(SaleLine.builder()
+                .itemId(TOFU_ID)
+                .description("Tofu, 400 g")
+                .unitPrice(money("2.50"))
+                .quantity(new Quantity(1))
+                .build());
+    }
+
+    private Sale saleAwaitingPayment() {
+        return saleWithTofu().endItemEntry(money("0.20"));
     }
 
     private static Money money(String amount) {

@@ -42,4 +42,9 @@ public class ProcessSaleController {
         useCase.getObject().cashierEntersItem(saleId, itemId, quantity);
     }
 
+    @PostMapping("/sales/{saleId}/end-of-item-entry")
+    public void cashierEndsItemEntry(@PathVariable String saleId) {
+        useCase.getObject().cashierEndsItemEntry(saleId);
+    }
+
 }

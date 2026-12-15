@@ -7,6 +7,7 @@ import org.springframework.data.annotation.Version;
 import org.springframework.data.relational.core.mapping.MappedCollection;
 import org.springframework.data.relational.core.mapping.Table;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 /**
@@ -21,6 +22,12 @@ public class SaleDbEntity {
     String id;
 
     String cashierId;
+
+    // the name of the status in the model
+    String status;
+
+    // null as long as the sale is in item entry
+    BigDecimal tax;
 
     /*
         Null for a sale which was never saved: that is how save() tells an insert from an

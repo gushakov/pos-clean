@@ -19,10 +19,20 @@ exists only once an interaction must persist or present it.
 
 - `Sale` (`core.model.sale`) — `SaleId id`, `UserId cashierId` (the Cashier who started
   it), `List<SaleLine> lines` (in the order of entry, never `null`, not modifiable; a
-  sale built without lines has none), `Integer version`. No status yet. Equal by id.
-  - `recordLine(SaleLine)` returns the sale with the line after those it has (private
-    `@With` on `lines`, so through the validating constructor); `total()` is the sum of
-    the line totals, the running total before taxes.
+  sale built without lines has none), `SaleStatus status` (never `null`; a sale built
+  without one is in item entry), `Money tax` (`null` in item entry), `Integer version`.
+  Equal by id.
+  - `SaleStatus` — `ITEM_ENTRY`, `AWAITING_PAYMENT`. The constructor refuses a sale in
+    item entry with a tax and a sale awaiting payment without one.
+  - Predicates: `acceptsItems()` (in item entry), `canEndItemEntry()` (in item entry
+    with at least one line).
+  - Transitions, each returning another `Sale` and raising
+    `InvalidStateTransitionError` when its predicate is false: `recordLine(SaleLine)`
+    (the line after those the sale has; private `@With` on `lines`, so through the
+    validating constructor) and `endItemEntry(Money tax)` (awaiting payment, with the
+    tax).
+  - `total()` is the sum of the line totals, before taxes. `totalWithTax()` adds the
+    stored tax and raises `IllegalStateException` for a sale which has none.
   - `version` is opaque to the model: set by the store on load, checked by it on save,
     `null` for a sale which was never saved.
 - `SaleLine` — value object: `ItemId itemId`, `String description`, `Money unitPrice`,
@@ -42,6 +52,8 @@ exists only once an interaction must persist or present it.
   user name.
 - `DomainValidation` / `InvalidDomainObjectError` (`core.model`) — the checks of the
   validating constructors and the one error they raise.
+- `InvalidStateTransitionError` (`core.model`) — a transition asked of a model in a
+  state which does not allow it. No use case catches it: it reaches `presentError`.
 
 Model classes use Lombok: `@Value` with an explicit validating constructor for value
 objects; `@Getter`, `@FieldDefaults`, `@EqualsAndHashCode(onlyExplicitlyIncluded = true)`
@@ -57,27 +69,50 @@ and `@Builder` on the validating constructor for an entity.
     started and presents the checkout with the options `{START_NEW_SALE}`, plus
     `REQUEST_RECOVERY` when there is at least one sale.
   - `cashierStartsNewSale` (step 2): mints a sale id, builds the sale, saves it in
-    one transaction block, presents it with `{ENTER_ITEM}`.
+    one transaction block, presents it with its options.
   - `cashierRequestsRecovery(saleId)` (extension `*b`): the subcase, then the sale is
-    presented with `{ENTER_ITEM}`. It is the subcase plus one presentation.
+    presented with its options, in whatever state it is stored. It is the subcase plus
+    one presentation, and has no option to check.
   - `cashierEntersItem(saleId, itemId, quantity)` (steps 3–4, extensions 3a and 3b),
-    all three arguments as strings: the subcase, then it
+    all three arguments as strings: the subcase, the guard on `ENTER_ITEM`, then it
     builds `ItemId` and `Quantity`, asks the catalog port, records a line with
     the catalog's description and price, saves the sale in one transaction block,
-    presents it with `{ENTER_ITEM}`. Outcomes of its own, both handed the sale as it is
-    stored and the same options: `presentErrorIfItemEntryIsMalformed` (what was typed
-    makes no item id with a quantity; nothing is looked up) and
+    presents it with the options of the saved sale. Outcomes of its own, both handed
+    the sale as it is stored and its options: `presentErrorIfItemEntryIsMalformed`
+    (what was typed makes no item id with a quantity; nothing is looked up) and
     `presentErrorIfItemIsNotFound` (3a). A lost version check is not a named outcome:
     `OptimisticLockingError` reaches `presentError` as itself.
+  - `cashierEndsItemEntry(saleId)` (step 5; Larman's `endSale`): the subcase, the guard
+    on `END_ITEM_ENTRY`, then it asks the tax port, calls `sale.endItemEntry(tax)`,
+    saves the sale in one transaction block, presents it with
+    `presentSuccessfulEndOfItemEntry`. The tax call comes before the block. Extensions
+    5a and 5a-1a are not written.
+  - **The guard**, in every interaction which is a step of a sale: right after the
+    subcase and before any input is read, `offeredBy(sale).contains(<its own option>)`;
+    otherwise `presentErrorIfOptionIsNotOffered(sale, option, options)`, the one
+    outcome for a missing option, which presents the sale as it is stored with the
+    options it has.
   - The interactions which act on no sale (`cashierVisitsCheckout`,
     `cashierStartsNewSale`) assert the actor themselves and present
     `presentErrorIfUserIsNotCashier`. The others open with the subcase and present no
     refusal of their own.
   - `ProcessSaleOption` — enum of what an actor may do next at the checkout, one
     constant per interaction reached through a control: `START_NEW_SALE`,
-    `REQUEST_RECOVERY`, `ENTER_ITEM`. It lives in the use case package, next to the
-    presenter port. A sale offers `ENTER_ITEM` whatever its state; each interaction
-    states the set inline.
+    `REQUEST_RECOVERY`, `ENTER_ITEM`, `END_ITEM_ENTRY`. It lives in the use case
+    package, next to the presenter port.
+  - `ProcessSaleOption.offeredBy(Sale)` — the function from the stored state of a sale
+    to the set of its next options (not modifiable), composed from the predicates of
+    `Sale`. It gives the set handed to every `present*` which shows a sale, and the
+    set each guard checks.
+
+    | State of the sale | Options |
+    |---|---|
+    | item entry, no line | `ENTER_ITEM` |
+    | item entry, one line or more | `ENTER_ITEM`, `END_ITEM_ENTRY` |
+    | awaiting payment | none: no payment interaction exists yet |
+
+    The options of the checkout (`START_NEW_SALE`, `REQUEST_RECOVERY`) depend on the
+    list of sales and are still stated inline in `cashierVisitsCheckout`.
 - `continuesale` — `ContinueSaleSubcase`, a guarded prologue (`subcases.md` §Mixed /
   guarded-prologue subcase), composed by `ProcessSaleUseCase` as a field.
   - `Sale cashierContinuesSale(String saleId)`: asserts that the user is a Cashier,
@@ -106,6 +141,10 @@ and `@Builder` on the validating constructor for an entity.
   `CatalogOperationsOutputPort.findItem(ItemId)`, whose answer is an `Optional` of the
   boundary object `CatalogItem` (`ItemId`, description, `Money price`); the port has no
   error type, since the stub cannot fail.
+- `infrastructure.adapter.tax` — `FlatRateTaxAdapter`: a stub of the tax calculator,
+  8 % of `sale.total()`, rounded half up to the hundredth. It implements
+  `TaxOperationsOutputPort.calculateTax(Sale)`, whose answer is a `Money`: no boundary
+  object, and no error type, since the stub cannot fail.
 - `infrastructure.adapter.transaction` — `SpringTransactionAdapter`: a
   `TransactionTemplate`; it wraps `TransactionException` only, what the action throws
   leaves as itself.
@@ -124,6 +163,9 @@ The database is PostgreSQL; its schema is owned by Flyway.
   `sale_line (sale_id → sale, line_no, item_id varchar(50), description varchar(200),
   unit_price numeric(12,2), quantity integer)` with primary key `(sale_id, line_no)`.
   No table of products: a line stores the description and the price it was given.
+  `V3.0__sale_status_and_tax.sql`: `sale.status varchar(30) not null` (the name of the
+  `SaleStatus` constant) and `sale.tax numeric(12,2)`, null in item entry. The total
+  with taxes is not stored.
 - **Gateway** — `PersistenceGatewayOutputPort`: `saveSale(Sale)`,
   `findSale(SaleId)` (an `Optional`: a missing sale is an answer, not a fault),
   `findSalesOfCashier(UserId)` (in the order of the ids). The adapter holds the Spring Data
@@ -147,6 +189,11 @@ The database is PostgreSQL; its schema is owned by Flyway.
   the all-arguments constructor on one side and the model's builder on the other, with
   `default` methods for the value objects. The `@Version` field also has `@With`: it is
   how Spring Data sets the new version on an immutable entity.
+- **`DbMapper` and what is absent or unknown** — the two `Money` methods pass `null`
+  through (MapStruct calls a hand-written method without a null check), for the tax of
+  a sale in item entry. A stored status which is no `SaleStatus` raises
+  `InvalidDomainObjectError`, so the gateway wraps it like any row which no longer
+  makes a valid model.
 
 - **Development database** — `docker-compose.yaml`, service `db`, container
   `posclean-db`, image `postgres:15.12`, database `poscleandb`, user `postgres`, host
@@ -169,6 +216,15 @@ its default `/logout` page). It also declares the three in-memory users, `cashie
 `cashier2` (role `CASHIER`) and `manager` (role `MANAGER`), each with its name as
 password. The second Cashier exists so that the "sale of another cashier" refusal can be
 reached in a browser.
+
+**A control whose CSRF token is no longer the session's** (the session expired, or
+another user signed in since the page was rendered) is refused by the CSRF filter
+before any controller. `StalePageAccessDeniedHandler`, set through
+`exceptionHandling().accessDeniedHandler(...)`, answers such a request with 403, the
+header `HX-Refresh: true` and no body, when it is a `CsrfException` (missing or invalid
+token) on a request carrying `HX-Request`. htmx then reloads the page it is on. Every
+other denial, and every request htmx did not make, goes to Spring Security's default
+handler. The handler presents nothing and calls no use case.
 
 The filter chain decides authentication only. The actor of an interaction is asserted
 in the use case, through `SecurityOperationsOutputPort`:
@@ -315,6 +371,15 @@ Options to controls:
   form keeps what was typed and a message says why nothing was added. After a recorded
   entry the form is empty with a quantity of 1; those initial values come from the
   presenter (`itemIdInForm`, `quantityInForm`), not from the template.
+- **A step which is not offered is the sale again, as it is.**
+  `presentErrorIfOptionIsNotOffered` answers the sale fragment with status 409, one
+  message for every option, and the controls of the options the sale has now. It adds
+  no `HX-Retarget`: every control of a sale targets `#register`.
+- **The control of `END_ITEM_ENTRY`** is a `<button type="button">` with
+  `hx:post="@{/sales/{saleId}/end-of-item-entry(...)}"`, targeting `#register`.
+- **Tax and total** are rows of the table's foot, shown when `sale.tax` is there; the
+  first row is then labelled "Subtotal" instead of "Running total". A sale which no
+  longer accepts items says "The sale awaits payment."
 - **The control of `ENTER_ITEM`** is a `<form hx:post="@{/sales/{saleId}/lines(...)}">`
   targeting `#register`, with text inputs `itemId` and `quantity`. The inputs carry no
   validation attribute (`required`, `min`, `type="number"`): what makes an entry
@@ -332,7 +397,8 @@ Options to controls:
 - htmx 4 keeps no snapshot of a page: on back and forward it requests the URL again, so
   every URL it is told to push must answer a `GET` with a page.
 - htmx 4: an attribute is inherited by child elements only when written with
-  `:inherited`, and every response except 204 and 304 is swapped, error statuses
+  `:inherited`; a response with `HX-Refresh: true` reloads the page and swaps nothing,
+  whatever its status; and every response except 204 and 304 is swapped, error statuses
   included.
 
 Static assets come from WebJars, referenced without a version through `th:href` /
@@ -381,6 +447,17 @@ Static assets come from WebJars, referenced without a version through `th:href` 
   their own, so no test reads another's sales.
 - **Signing in from MockMvc** — `.with(user("some-cashier").roles("CASHIER"))`, and
   `.with(csrf())` on a `POST`. `SecurityConfigIT` is where the real users sign in.
+- **Reading the CSRF token of a control in a test** — from a page fetched with a `GET`
+  on a `MockHttpSession`, never from the answer of a `POST` made `.with(csrf())`: that
+  helper puts a token of its own in the request, and the answer renders it instead of
+  the session's.
+- **The figures of `ProcessSaleIT` after item entry** are those of the real stub
+  calculator: 8 % of the subtotal.
+- **A stale page in a test** — `SecurityConfigIT` signs two users in on one
+  `MockHttpSession` through the real login form (`GET /login` for its `_csrf` value,
+  then `POST /login`): signing in gives the session another token, so the header read
+  from a page rendered before is refused. `csrf().useInvalidToken()` gives the same
+  refusal without the scenario. An htmx request is one with the header `HX-Request`.
 - `ProcessSaleIT` registers a test-only `@WebController` which drives
   `ProcessSalePresenter` directly, for a set of options no interaction produces (the
   checkout and a sale, each with an empty set: no `<form`, no `hx-`).

@@ -47,6 +47,23 @@ public interface ProcessSalePresenterOutputPort extends ErrorHandlingPresenterOu
                                             Set<ProcessSaleOption> options);
 
     /**
+     * Step 5: the sale with its tax and its total with taxes, awaiting payment.
+     */
+    void presentSuccessfulEndOfItemEntry(Sale sale, Set<ProcessSaleOption> options);
+
+    /**
+     * The step the actor took is not one the sale offers: the page they took it from
+     * shows the sale as it no longer is, or the request did not come from a control.
+     * Nothing was done. Shared by every interaction which is a step of a sale.
+     *
+     * @param sale    the sale as it is stored
+     * @param option  the step which was taken
+     * @param options the steps the sale does offer, {@code option} not among them
+     */
+    void presentErrorIfOptionIsNotOffered(Sale sale, ProcessSaleOption option,
+                                          Set<ProcessSaleOption> options);
+
+    /**
      * For the interactions which act on no sale yet. One which acts on a sale leaves this
      * refusal, with the two about the sale itself, to the subcase it opens with.
      */

@@ -2,6 +2,7 @@ package com.github.posclean.core.usecase.checkout;
 
 import com.github.posclean.core.model.InvalidDomainObjectError;
 import com.github.posclean.core.model.item.ItemId;
+import com.github.posclean.core.model.money.Money;
 import com.github.posclean.core.model.sale.Quantity;
 import com.github.posclean.core.model.sale.Sale;
 import com.github.posclean.core.model.sale.SaleId;
@@ -13,6 +14,7 @@ import com.github.posclean.core.port.ids.IdsOperationsOutputPort;
 import com.github.posclean.core.port.persistence.PersistenceGatewayOutputPort;
 import com.github.posclean.core.port.security.InsufficientPrivilegesError;
 import com.github.posclean.core.port.security.SecurityOperationsOutputPort;
+import com.github.posclean.core.port.tax.TaxOperationsOutputPort;
 import com.github.posclean.core.port.transaction.TransactionOperationsOutputPort;
 import com.github.posclean.core.usecase.SubcaseAlreadyPresented;
 import com.github.posclean.core.usecase.continuesale.ContinueSaleSubcase;
@@ -35,6 +37,7 @@ public class ProcessSaleUseCase implements ProcessSaleInputPort {
     SecurityOperationsOutputPort securityOps;
     PersistenceGatewayOutputPort gatewayOps;
     CatalogOperationsOutputPort catalogOps;
+    TaxOperationsOutputPort taxOps;
     IdsOperationsOutputPort idsOps;
     TransactionOperationsOutputPort txOps;
 
@@ -88,8 +91,7 @@ public class ProcessSaleUseCase implements ProcessSaleInputPort {
 
             txOps.doInTransaction(() -> gatewayOps.saveSale(sale));
 
-            // a sale offers one step so far, whatever its state
-            presenter.presentSuccessfulStartOfNewSale(sale, Set.of(ENTER_ITEM));
+            presenter.presentSuccessfulStartOfNewSale(sale, offeredBy(sale));
 
         } catch (Exception e) {
             presenter.presentError(e);
@@ -104,8 +106,9 @@ public class ProcessSaleUseCase implements ProcessSaleInputPort {
             // presented by the subcase
             Sale sale = continueSale.cashierContinuesSale(saleIdArg);
 
-            // a sale offers one step so far, whatever its state
-            presenter.presentSuccessfulRecovery(sale, Set.of(ENTER_ITEM));
+            // recovery is no step of the sale: it has no option to check, and presents
+            // the sale in whatever state it is stored
+            presenter.presentSuccessfulRecovery(sale, offeredBy(sale));
 
         } catch (SubcaseAlreadyPresented e) {
             // the actor has been shown the refusal: nothing is left to present
@@ -122,9 +125,30 @@ public class ProcessSaleUseCase implements ProcessSaleInputPort {
             // presented by the subcase
             Sale sale = continueSale.cashierContinuesSale(saleIdArg);
 
-            // a sale offers one step so far, whatever its state and whatever becomes of
-            // this entry
-            Set<ProcessSaleOption> options = Set.of(ENTER_ITEM);
+            /*
+                The guard. The step the Cashier is taking is checked against the options
+                the sale offers now, computed by the function which gave the presenter
+                the controls of the page: what was offered and what is accepted cannot
+                differ. A missing option is an anticipated outcome, a page which shows
+                the sale as it no longer is, and it is presented: the sale as it is
+                stored, with its current options.
+
+                The model refuses the same step on its own, in the transition
+                (Sale.recordLine, Sale.endItemEntry), and the two are not one check
+                written twice. The guard answers for an option, a rule of this use case,
+                which will come to depend on more than the sale; it comes first, before
+                any input is read and before anything is asked of another system. The
+                transition answers for the state, whoever calls. A refusal there means
+                that this guard is wrong: it is not caught here, and reaches
+                presentError.
+             */
+            Set<ProcessSaleOption> options = offeredBy(sale);
+            if (!options.contains(ENTER_ITEM)) {
+                presenter.presentErrorIfOptionIsNotOffered(sale, ENTER_ITEM, options);
+                return;
+            }
+
+            // a rejected entry leaves the sale as it is stored, so with these options
 
             // step 3 and extension 3b: an item identifier and a quantity
             ItemId itemId;
@@ -158,7 +182,48 @@ public class ProcessSaleUseCase implements ProcessSaleInputPort {
             // the save fails and nothing of this entry is kept
             txOps.doInTransaction(() -> gatewayOps.saveSale(saleWithLine));
 
-            presenter.presentSuccessfulEntryOfItem(saleWithLine, options);
+            // the options are those of the sale as it is now stored: with its first
+            // line it also offers the end of item entry
+            presenter.presentSuccessfulEntryOfItem(saleWithLine, offeredBy(saleWithLine));
+
+        } catch (SubcaseAlreadyPresented e) {
+            // the actor has been shown the refusal: nothing is left to present
+        } catch (Exception e) {
+            presenter.presentError(e);
+        }
+    }
+
+    @Override
+    public void cashierEndsItemEntry(String saleIdArg) {
+        try {
+
+            // actor: Cashier, who continues with a sale of their own; a refusal is
+            // presented by the subcase
+            Sale sale = continueSale.cashierContinuesSale(saleIdArg);
+
+            // the guard, as in cashierEntersItem: a sale without a line, or one whose
+            // item entry has ended already, does not offer this step
+            Set<ProcessSaleOption> options = offeredBy(sale);
+            if (!options.contains(END_ITEM_ENTRY)) {
+                presenter.presentErrorIfOptionIsNotOffered(sale, END_ITEM_ENTRY, options);
+                return;
+            }
+
+            // step 5: the taxes are calculated by another system. The call asks a
+            // question and changes nothing there, and its answer is what will be
+            // written: it comes before the transaction block, as the catalog lookup of
+            // an item entry does, and never inside it. If the save then fails, nothing
+            // is left to undo on the other side.
+            Money tax = taxOps.calculateTax(sale);
+
+            // the tax is stored with the sale when it is obtained
+            Sale saleAwaitingPayment = sale.endItemEntry(tax);
+
+            // if the sale was written since it was loaded, the tax was calculated for
+            // lines it no longer has: the save fails and nothing is kept
+            txOps.doInTransaction(() -> gatewayOps.saveSale(saleAwaitingPayment));
+
+            presenter.presentSuccessfulEndOfItemEntry(saleAwaitingPayment, offeredBy(saleAwaitingPayment));
 
         } catch (SubcaseAlreadyPresented e) {
             // the actor has been shown the refusal: nothing is left to present

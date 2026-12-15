@@ -4,6 +4,7 @@ import com.github.posclean.core.port.catalog.CatalogOperationsOutputPort;
 import com.github.posclean.core.port.ids.IdsOperationsOutputPort;
 import com.github.posclean.core.port.persistence.PersistenceGatewayOutputPort;
 import com.github.posclean.core.port.security.SecurityOperationsOutputPort;
+import com.github.posclean.core.port.tax.TaxOperationsOutputPort;
 import com.github.posclean.core.port.transaction.TransactionOperationsOutputPort;
 import com.github.posclean.core.usecase.checkout.ProcessSaleInputPort;
 import com.github.posclean.core.usecase.checkout.ProcessSaleUseCase;
@@ -43,11 +44,12 @@ public class UseCaseConfig {
                                                    SecurityOperationsOutputPort securityOps,
                                                    PersistenceGatewayOutputPort gatewayOps,
                                                    CatalogOperationsOutputPort catalogOps,
+                                                   TaxOperationsOutputPort taxOps,
                                                    IdsOperationsOutputPort idsOps,
                                                    TransactionOperationsOutputPort txOps) {
         return new ProcessSaleUseCase(presenter,
                 continueSaleSubcase(presenter, securityOps, gatewayOps),
-                securityOps, gatewayOps, catalogOps, idsOps, txOps);
+                securityOps, gatewayOps, catalogOps, taxOps, idsOps, txOps);
     }
 
     // a subcase is no bean: it is built with the use case which composes it, and lives

@@ -1,6 +1,7 @@
 package com.github.posclean.core.model.sale;
 
 import com.github.posclean.core.model.InvalidDomainObjectError;
+import com.github.posclean.core.model.InvalidStateTransitionError;
 import com.github.posclean.core.model.item.ItemId;
 import com.github.posclean.core.model.money.Money;
 import com.github.posclean.core.model.user.UserId;
@@ -117,6 +118,108 @@ class SaleTest {
         assertThat(tofu.total()).isEqualTo(money("5.00"));
         assertThat(apples.total()).isEqualTo(money("8.97"));
         assertThat(sale().recordLine(tofu).recordLine(apples).total()).isEqualTo(money("13.97"));
+    }
+
+    // status, tax and the transitions
+
+    @Test
+    void saleBuiltWithoutStatusIsInItemEntryAndHasNoTax() {
+        Sale sale = sale();
+
+        assertThat(sale.getStatus()).isEqualTo(SaleStatus.ITEM_ENTRY);
+        assertThat(sale.getTax()).isNull();
+        assertThat(sale.acceptsItems()).isTrue();
+    }
+
+    @Test
+    void itemEntryCanBeEndedOnceTheSaleHasLine() {
+        assertThat(sale().canEndItemEntry()).isFalse();
+        assertThat(sale().recordLine(line("1001", "2.50", 1)).canEndItemEntry()).isTrue();
+    }
+
+    @Test
+    void endingItemEntryGivesSaleAwaitingPaymentWithItsTaxAndLeavesTheSaleItWasEndedOnUnchanged() {
+        SaleLine tofu = line("1001", "2.50", 2);
+        Sale inItemEntry = Sale.builder().id(new SaleId("7K3QWD")).cashierId(CASHIER).version(4).build()
+                .recordLine(tofu);
+
+        Sale awaitingPayment = inItemEntry.endItemEntry(money("0.40"));
+
+        assertThat(awaitingPayment.getStatus()).isEqualTo(SaleStatus.AWAITING_PAYMENT);
+        assertThat(awaitingPayment.getTax()).isEqualTo(money("0.40"));
+        assertThat(awaitingPayment.acceptsItems()).isFalse();
+        assertThat(awaitingPayment.canEndItemEntry()).isFalse();
+        // still the same sale, with its lines, in the state it was loaded in
+        assertThat(awaitingPayment).isEqualTo(inItemEntry);
+        assertThat(awaitingPayment.getLines()).containsExactly(tofu);
+        assertThat(awaitingPayment.getCashierId()).isEqualTo(CASHIER);
+        assertThat(awaitingPayment.getVersion()).isEqualTo(4);
+
+        assertThat(inItemEntry.getStatus()).isEqualTo(SaleStatus.ITEM_ENTRY);
+        assertThat(inItemEntry.getTax()).isNull();
+    }
+
+    @Test
+    void totalWithTaxIsTheSumOfTheLinesAndOfTheTax() {
+        Sale awaitingPayment = sale()
+                .recordLine(line("1001", "2.50", 1))
+                .recordLine(line("1005", "2.99", 3))
+                .endItemEntry(money("0.92"));
+
+        assertThat(awaitingPayment.total()).isEqualTo(money("11.47"));
+        assertThat(awaitingPayment.totalWithTax()).isEqualTo(money("12.39"));
+    }
+
+    @Test
+    void saleInItemEntryHasNoTotalWithTax() {
+        Sale inItemEntry = sale().recordLine(line("1001", "2.50", 1));
+
+        assertThatThrownBy(inItemEntry::totalWithTax).isInstanceOf(IllegalStateException.class);
+    }
+
+    /*
+        A transition refuses the state it cannot leave. The use cases ask before they
+        call, so none of these is how an actor is told "not now".
+     */
+
+    @Test
+    void itemEntryCannotBeEndedOnSaleWithoutLine() {
+        assertThatThrownBy(() -> sale().endItemEntry(Money.ZERO))
+                .isInstanceOf(InvalidStateTransitionError.class);
+    }
+
+    @Test
+    void itemEntryCannotBeEndedTwice() {
+        Sale awaitingPayment = sale().recordLine(line("1001", "2.50", 1)).endItemEntry(money("0.20"));
+
+        assertThatThrownBy(() -> awaitingPayment.endItemEntry(money("0.20")))
+                .isInstanceOf(InvalidStateTransitionError.class);
+    }
+
+    @Test
+    void lineCannotBeRecordedOnceItemEntryHasEnded() {
+        Sale awaitingPayment = sale().recordLine(line("1001", "2.50", 1)).endItemEntry(money("0.20"));
+
+        // the tax was calculated for the lines the sale has
+        assertThatThrownBy(() -> awaitingPayment.recordLine(line("1002", "4.25", 1)))
+                .isInstanceOf(InvalidStateTransitionError.class);
+    }
+
+    @Test
+    void saleAwaitsPaymentExactlyWhenItHasItsTax() {
+        List<SaleLine> lines = List.of(line("1001", "2.50", 1));
+
+        assertThatThrownBy(() -> Sale.builder().id(new SaleId("7K3QWD")).cashierId(CASHIER).lines(lines)
+                .status(SaleStatus.AWAITING_PAYMENT).build())
+                .isInstanceOf(InvalidDomainObjectError.class);
+        assertThatThrownBy(() -> Sale.builder().id(new SaleId("7K3QWD")).cashierId(CASHIER).lines(lines)
+                .status(SaleStatus.ITEM_ENTRY).tax(money("0.20")).build())
+                .isInstanceOf(InvalidDomainObjectError.class);
+
+        // as the store hands over a sale which awaits payment
+        Sale loaded = Sale.builder().id(new SaleId("7K3QWD")).cashierId(CASHIER).lines(lines)
+                .status(SaleStatus.AWAITING_PAYMENT).tax(money("0.20")).version(2).build();
+        assertThat(loaded.totalWithTax()).isEqualTo(money("2.70"));
     }
 
     @Test

@@ -234,8 +234,9 @@ mode", "Manager-authorized mode"). Agreed on 2026-12-14:
   A use case test asserts the set.
 - *A missing option is one shared outcome*, which presents the sale as it now is with
   its current options, so a stale page heals itself.
-- *An option exists once its interaction does.* The function itself is written when a
-  second state exists; until then the use case states the set inline.
+- *An option exists once its interaction does.* The function itself was written with
+  the second state of a sale (§Agreed for the end of item entry); until then the use
+  case stated the set inline.
 - *URLs stay in the web adapter.* A template shows the control of an option under a
   membership test on the set it was handed; an integration test renders the view with
   an empty set and asserts that no control appears.
@@ -366,7 +367,7 @@ Design session of 2026-12-14, for `cashierEntersItem` (steps 3–4, 3a, 3b); wri
   explicit insert; a new sale with a taken id still fails on the primary key.
 - **The function state → options and the guard wait for `cashierEndsItemEntry`.**
   After item entry every sale still offers the same option, so a guard would be a
-  branch no test can reach.
+  branch no test can reach. Both came with it: §Agreed for the end of item entry.
 - One line per entry, no merging of the same item. `Money` without a currency. Line
   total and sale total are methods on the model. A malformed input (blank item id,
   quantity which is no positive integer) is an outcome of its own, apart from 3a.
@@ -403,6 +404,98 @@ Decided while writing it:
   `cashierEntersItem`; each is a checkpoint which presents and returns, and a helper
   which presents hides an outcome of the interaction. Looked at again before the third
   interaction: see §Why the prologue is a subcase.
+
+## Agreed for the end of item entry
+
+Design session of 2026-12-15, for `cashierEndsItemEntry` (step 5); written the same day
+as agreed. What exists is in `project-context-extended.md`.
+
+- **Status and tax are two facts, both stored.** That item entry has ended is an act
+  of the Cashier; the tax is an answer from outside. They coincide in this slice, and
+  the constructor says so in both directions. Deriving the mode from "has a tax" was
+  rejected: 5a-1a is a sale whose item entry has ended and which has no tax, and the
+  inference would break there.
+- **A sale without a line does not offer the end of item entry, and that is
+  availability.** "Has a line" is stored state and not input, so by the two-tier rule
+  it belongs to the function and not to an outcome of the interaction. Offering the
+  control and answering "nothing to pay for" would be a control the System knows in
+  advance it will refuse. A request for the step anyway meets the shared outcome.
+- **The tax port answers with a `Money` and takes the `Sale`.** No boundary object:
+  the answer is stored and presented, so if it grows (one amount per tax agency, which
+  Larman's stakeholders list allows) its parts are model types. That is the reach rule
+  read the other way from `CatalogItem`, which stops at the use case. The sale is
+  handed over whole, as in Larman's `getTaxes(Sale)` (cited from memory), so that the
+  tax-exempt status of 2-4a arrives without a new signature. The rate is not stored:
+  a single rate is the stub's simplification, not a fact of the domain.
+- **The tax call comes before the transaction block.** It is a query: it changes
+  nothing on the calculator's side and its answer is what gets written. Step 3 of the
+  shape of a writing interaction is for calls which assume the commit; this one does
+  not, and sits where the catalog lookup of an item entry sits. If the save then fails
+  nothing is left to undo. The credit authorization is the other kind (an effect on the
+  other side, and an answer which decides the write) and its thread stays open.
+- **The version check covers a tax calculated on stale lines.** An item entered
+  between the load and the save makes the save fail; no rule of its own was needed.
+- **A sale awaiting payment offers nothing, and one PR ships that.** No payment
+  interaction exists, and an option exists once its interaction does. The dead end is
+  also what makes the guard reachable from a browser: a second tab which still shows
+  the form of an item entry. Pulling in 7e to give a way back was rejected: it cancels
+  a payment step which does not exist.
+- **The missing option answers 409 through the sale fragment**, with one message for
+  every option. It is only ever reached from a control, so it is never a page.
+  `presentErrorIfOptionIsNotOffered` and not "no longer offered": a request which did
+  not come from a page never had the option.
+- **The guard is not in the subcase** (§Why the prologue is a subcase), and recovery
+  has none: it is no step of the sale.
+
+Decided while writing it:
+
+- **`totalWithTax()` on a sale without tax raises `IllegalStateException`**, not the
+  transition error: it is a question without an answer, not a transition. Only the
+  template asks, under a test of `sale.tax`.
+- **The function is a static method of the enum**, `ProcessSaleOption.offeredBy(Sale)`.
+  A class of its own would have been `ProcessSaleOptions`, one letter from the enum.
+- **A status the store holds and the model does not have is a fault of the store**,
+  raised by the mapper as the model's construction error so that the gateway's
+  existing catch wraps it.
+- **The options presented after an entry are those of the saved sale**, not those the
+  guard computed: the first line is what makes the end of item entry appear.
+
+### Guard and transition
+
+The same predicate is read twice, by two rules which are not one check written twice.
+
+| | Guard in the use case | Transition on `Sale` |
+|---|---|---|
+| Asks | is this option offered now | can this state be left this way |
+| Rule | of the use case: may depend on the actor, a grant, other sales | of the model: the sale alone, whoever calls |
+| A refusal is | an anticipated outcome (a stale page), presented, 409 | a defect of the caller; `InvalidStateTransitionError` reaches `presentError` |
+| When | after the subcase, before any input and any external call | at the mutation |
+
+- "Try the transition and catch" was rejected as the only check: the transition comes
+  after the tax call, and an option which depends on more than the sale is something
+  the model cannot refuse.
+- The model still checks, because the validating constructor cannot: a sale awaiting
+  payment with one more line is a valid object, and only the transition knows the
+  state it started from.
+- One predicate (`acceptsItems`, `canEndItemEntry`) serves both, so they cannot drift.
+- The same split exists in `game-clean` (the blackjack round, whose transitions check
+  that the round is valid); see §Open threads.
+
+### What Larman has in its place
+
+Cited from memory: ch. 11, 20 and 29 are not in the linked PDF. To check against the
+book before it is written about.
+
+- `Sale` has a boolean `isComplete`, set by `becomeComplete()`, called from
+  `Register.endSale()`. Nothing reads it as a guard: `makeLineItem` does not test it.
+- The order of the system operations is a precondition of his operation contracts
+  ("there is a sale underway"), and his preconditions are assumptions, not tested.
+- He does draw the state machine, in ch. 29, for the use case and not for `Sale`: the
+  legal order of the system operations, with the remark that a design must ensure no
+  out-of-sequence event. It is not in his code.
+
+So his diagram is `offeredBy`, his precondition is the guard, his `isComplete` is the
+status, and no error is modelled for a step taken out of order.
 
 ## Why the prologue is a subcase
 
@@ -472,8 +565,42 @@ The three refusals stay pages and add three response headers, `HX-Retarget`,
 - The address bar is left alone: the URL the Cashier is on answers the same refusal on
   a reload.
 
-Not seen in a browser yet (see §Open threads): the headers are asserted on the
-responses, their effect on a 4xx answer in htmx 4 is read from its documentation.
+Seen in a browser by navigation only, where the headers are on the response and
+ignored. Their effect when a refusal is reached from a control is still read from the
+documentation of htmx 4: today no control can reach one (see §Open threads).
+
+## Why a stale page is told to reload, and by whom
+
+Found in the browser smoke run of 2026-12-15 and decided the same day. A tab showed a
+sale of one Cashier; another Cashier signed in from a second tab; the form of the first
+tab then answered with Boot's error page (403), swapped into the sale card. Signing in
+gives the session another CSRF token, the control still carried the old one, and the
+CSRF filter refused the request before any controller. An expired session ends the same
+way, and that is the ordinary case: a Cashier who comes back to the checkout.
+
+- **The handler calls no use case.** Nothing reached the application: the filter chain
+  could not tell that the request came from a page rendered for this session. That is
+  the tier of authentication, which already sends a visitor to the login form with no
+  use case behind it. A use case called from there would have no actor it can trust,
+  nothing to decide, and the handler would need the URL mapping to pick one.
+- **It presents nothing either.** The page the Cashier should see ("started by another
+  cashier", in the case found) needs the sale loaded and its owner compared, which is
+  the subcase's work. A handler which did that would be a second, unguarded way into
+  the core.
+- **It tells htmx to load the page again** (`HX-Refresh`). The reload is a plain `GET`
+  and a real interaction, `cashierRequestsRecovery`, which presents what the user is
+  now entitled to: the refusal of another Cashier's sale, the refusal of a user who is
+  no Cashier, the login form and then the sale, or the sale with a fresh token. It is
+  Larman's `*b` in the small: the page is lost, and the state is recovered from what is
+  stored. It is not the chaining rejected for starting a sale: the first request never
+  became an interaction.
+- **A handler of our own, not the library's.** `htmx-spring-boot` ships
+  `HxRedirectToPageAccessDeniedHandler`, which answers a missing token only (the
+  session is gone). The case found is an invalid token: the session has one, the page
+  carries another. Ours answers both, in a dozen lines.
+- **What is lost** is what the Cashier had typed into the form.
+- **Every URL a page can be on answers a `GET`**, which was already required for
+  htmx 4's history; the reload relies on the same property.
 
 ## Why a refused actor is a named outcome
 
@@ -519,6 +646,15 @@ After `ContinueSaleSubcase`: the guarded-prologue shape fits a single use case c
 it fits several use cases, and the extraction changed no behaviour. The parent's test
 lost ten cases (five per interaction) for two each, and the four branches of the
 prologue are tested once.
+
+After `cashierEndsItemEntry`, the first interaction with a second state behind it: the
+four-step shape needed one reading and no exception (an external call which is a query
+belongs before the block). The lifecycle landed on the model as predicted (a status,
+two predicates, two transitions), and the function of options came out as two `if`s
+over those predicates. That is thin, and honest: today it adds nothing to what the
+model says. Whether it earns its place is decided by the first option which depends on
+more than the sale. The interaction itself is six statements, of which two are the
+subcase and the guard.
 
 ### Is UC1 a good exercise for Clean DDD? (assessment of 2026-12-14)
 
@@ -581,7 +717,19 @@ result to write about.
   becomes "my sale in progress, at most one" (recovery, `*b`) plus the suspended sales
   (resume, 1a). To decide with the lifecycle slice; it also decides what "list of
   sales" means, which Larman does not have.
-- **A sale cannot be left.** A sale offers the entry of an item and nothing else; its
+- **Guard and transition, to discuss again.** The split is written down in §Agreed for
+  the end of item entry and in the code (the guard in `ProcessSaleUseCase`, the
+  transitions of `Sale`). Agreed on 2026-12-15 to come back to it once it is
+  implemented, with the blackjack round of `game-clean` beside it: whether the two
+  projects draw the line in the same place, and what of it is doctrine.
+- **A sale awaiting payment is a dead end.** It offers nothing until the first payment
+  interaction (`cashierEntersCashTendered`) is written; the Cashier can only look at
+  it. Accepted for the slice which ended item entry.
+- **Extensions 5a and 5a-1a.** They wait for a tax calculator which can fail. 5a-1a is
+  where the status and the tax stop coinciding (item entry ended, no tax), so the
+  constructor invariant of `Sale` and the tax port's missing error type change with
+  it.
+- **A sale cannot be left.** A sale offers its own steps and nothing else; its
   page, and the pages of the three refusals, have no control which leads back to the
   landing page: the Cashier uses the browser. Whether leaving a sale for the landing
   page is an option (a constant for `cashierVisitsCheckout`) belongs with the
@@ -608,14 +756,31 @@ result to write about.
   the loser of two overlapping entries sees. Whether the error belongs elsewhere on
   the page is not designed; the refusals are (§Why a refusal says itself that it is a
   page).
-- **Not confirmed in a browser.** Seen on 2026-12-15: the control posts as an htmx
-  `fetch`, the started sale replaces the content of `#register` in place and the
-  address bar changes to the URL of the sale. Nobody has yet watched: a reload show the
-  sale, or the back button return to the landing page; a refusal reached from a
-  control replace `<main>` (it needs a stale page: a sale of another Cashier, or a
-  Manager signed in on a second tab); a rejected entry (422, 400) swapped like a
-  recorded one; the item field take the focus again after each swap (`autofocus` is on
-  the input, and what htmx 4 does with it after a swap was not checked).
+- **Confirmed in a browser, and not.** Smoke run of 2026-12-15 (Firefox), seen: a
+  control posts as an htmx `fetch`; a started sale replaces the content of `#register`
+  and the address bar takes the URL of the sale; a reload shows the sale and the back
+  button returns to the landing page; rejected entries (422, 400) and the step which is
+  not offered (409, two tabs on one sale) are swapped in place like a recorded entry;
+  the item field has the focus again after a swap; the end of item entry shows
+  subtotal, tax and total and no control; a refusal reached by navigation is the page,
+  with its three `HX-*` headers on the response; the control of a tab whose user has
+  changed makes the tab reload and land on the refusal page (`HX-Refresh` on a 403 is
+  honoured by htmx 4). Not seen: a refusal reached from a control replacing `<main>`.
+- **The refusals cannot be reached from a control today, except by a forged request.**
+  A change of user changes the CSRF token, so a stale tab never gets as far as the use
+  case (§Why a stale page is told to reload, and by whom). They become reachable within
+  one session when a sale can change owner or disappear (resume, cancel). Until then
+  the `HX-Retarget` design is asserted on responses only.
+- **How much of the sale an outcome replaces.** Raised in the smoke run: a rejected
+  entry answers the whole sale card when only the message is new. It was chosen (one
+  fragment for every outcome of a control, and any answer heals a page whose lines are
+  stale), at the price of sending the lines again. The alternative, a message slot
+  which a rejection alone targets, is the same question as where `presentError` lands;
+  to decide as one.
+- **An htmx `GET` with an expired session.** Every control is a `POST` and is refused
+  at the CSRF check first. htmx 4 requests the URL again on back and forward; with an
+  expired session that request meets the login redirect, not the stale-page handler.
+  Not looked at; the library has `HxRedirectToPageAuthenticationEntryPoint` for it.
 - **External systems.** Accounting, Inventory, tax calculator and Payment Authorization
   Service are driven ports; whether they get stub adapters only is undecided.
 

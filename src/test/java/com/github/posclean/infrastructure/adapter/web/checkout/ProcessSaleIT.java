@@ -353,6 +353,180 @@ class ProcessSaleIT extends AbstractPostgresIT {
                 .andExpect(content().string(containsString("No items yet.")));
     }
 
+    // cashierEndsItemEntry
+
+    @Test
+    void saleOffersTheEndOfItemEntryOnceItHasLine() throws Exception {
+        String saleId = startSaleAs("cashier-about-to-end");
+
+        // nothing to pay for yet: the sale offers the entry of an item only
+        mockMvc.perform(get("/sales/" + saleId).with(cashier("cashier-about-to-end")))
+                .andExpect(content().string(containsString("hx-post=\"/sales/" + saleId + "/lines\"")))
+                .andExpect(content().string(not(containsString("end-of-item-entry"))));
+
+        enterItem(saleId, "1001", "1", "cashier-about-to-end")
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("hx-post=\"/sales/" + saleId + "/lines\"")))
+                .andExpect(content().string(containsString("hx-post=\"/sales/" + saleId + "/end-of-item-entry\"")))
+                .andExpect(content().string(containsString("End item entry")));
+    }
+
+    @Test
+    void cashierEndsItemEntryAndIsPresentedTheTotalWithTaxesWhichIsStillThereOnReload() throws Exception {
+        String saleId = startSaleAs("cashier-ending");
+        enterItem(saleId, "1001", "1", "cashier-ending");
+        enterItem(saleId, "1005", "3", "cashier-ending");
+
+        // step 5: 2.50 + 3 x 2.99 = 11.47, the stub calculator takes 8 %, 0.92
+        endItemEntry(saleId, "cashier-ending")
+                .andExpect(status().isOk())
+                // the outcome is a fragment for the page which is already there
+                .andExpect(content().string(not(containsString("<html"))))
+                .andExpect(content().string(containsString("Tofu, 400 g")))
+                .andExpect(content().string(containsString("Apples, 1 kg")))
+                .andExpect(content().string(containsString("Subtotal")))
+                .andExpect(content().string(not(containsString("Running total"))))
+                .andExpect(content().string(containsString("<td class=\"text-end fw-bold\">11.47</td>")))
+                .andExpect(content().string(containsString("<td class=\"text-end\">0.92</td>")))
+                .andExpect(content().string(containsString("<td class=\"text-end fw-bold fs-5\">12.39</td>")))
+                .andExpect(content().string(containsString("The sale awaits payment.")))
+                // no payment interaction exists yet: a sale which awaits payment offers
+                // nothing, so the fragment carries no control at all
+                .andExpect(content().string(not(containsString("<form"))))
+                .andExpect(content().string(not(containsString("hx-"))));
+
+        // status and tax are stored: a reload shows the same sale, and no control
+        mockMvc.perform(get("/sales/" + saleId).with(cashier("cashier-ending")))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("<html")))
+                .andExpect(content().string(containsString("<td class=\"text-end\">0.92</td>")))
+                .andExpect(content().string(containsString("<td class=\"text-end fw-bold fs-5\">12.39</td>")))
+                .andExpect(content().string(containsString("The sale awaits payment.")))
+                .andExpect(content().string(not(containsString("<form"))))
+                .andExpect(content().string(not(containsString("hx-"))));
+    }
+
+    @Test
+    void controlToEndItemEntryCarriesTheCsrfTokenWhichThePostAccepts() throws Exception {
+        MockHttpSession session = new MockHttpSession();
+        String saleId = saleIdIn(mockMvc.perform(post("/sales").session(session)
+                        .with(cashier("cashier-clicking-end")).with(csrf()))
+                .andReturn().getResponse().getContentAsString());
+        mockMvc.perform(post("/sales/" + saleId + "/lines").session(session)
+                        .with(cashier("cashier-clicking-end")).with(csrf())
+                        .param("itemId", "1004").param("quantity", "1"))
+                .andExpect(status().isOk());
+        // the page as a browser gets it, with the token of the session
+        String salePage = mockMvc.perform(get("/sales/" + saleId).session(session)
+                        .with(cashier("cashier-clicking-end")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        // the control is a button and no form: its token travels as a request header
+        String control = salePage.substring(salePage.indexOf("<button type=\"button\""));
+        assertThat(control).contains("end-of-item-entry");
+        Matcher header = CSRF_HEADER.matcher(control);
+        assertThat(header.find()).as("a CSRF header in: %s", control).isTrue();
+
+        // what htmx sends when the Cashier clicks: the headers of the control, no parameter
+        mockMvc.perform(post("/sales/" + saleId + "/end-of-item-entry").session(session)
+                        .with(cashier("cashier-clicking-end"))
+                        .header(header.group(1), header.group(2)))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("The sale awaits payment.")));
+    }
+
+    /*
+        A page which shows a sale as it no longer is: a second tab, still with the form
+        of an item entry, on a sale whose item entry has ended in the first. The step is
+        not done, and the answer is the sale as it is, with the controls it has now: the
+        stale page heals itself.
+     */
+    @Test
+    void itemEnteredFromStalePageAfterItemEntryHasEndedIsRefusedAndTheSaleIsShownAsItIs() throws Exception {
+        String saleId = startSaleAs("cashier-with-stale-page");
+        enterItem(saleId, "1001", "1", "cashier-with-stale-page");
+        endItemEntry(saleId, "cashier-with-stale-page").andExpect(status().isOk());
+
+        enterItem(saleId, "1005", "1", "cashier-with-stale-page")
+                .andExpect(status().isConflict())
+                // a fragment, swapped where the answer of the step would have gone
+                .andExpect(content().string(not(containsString("<html"))))
+                .andExpect(content().string(containsString("That step is not available for this sale.")))
+                .andExpect(content().string(containsString("Tofu, 400 g")))
+                .andExpect(content().string(not(containsString("Apples"))))
+                .andExpect(content().string(containsString("The sale awaits payment.")))
+                .andExpect(content().string(not(containsString("<form"))))
+                .andExpect(content().string(not(containsString("hx-"))));
+
+        // the guard comes before what was typed is read: no "malformed entry" here
+        enterItem(saleId, " ", "none", "cashier-with-stale-page")
+                .andExpect(status().isConflict())
+                .andExpect(content().string(not(containsString("Enter an item identifier"))));
+
+        // nothing was recorded, and the message does not outlive its answer
+        mockMvc.perform(get("/sales/" + saleId).with(cashier("cashier-with-stale-page")))
+                .andExpect(status().isOk())
+                .andExpect(content().string(not(containsString("Apples"))))
+                .andExpect(content().string(not(containsString("That step is not available"))));
+    }
+
+    @Test
+    void itemEntryIsNotEndedTwice() throws Exception {
+        String saleId = startSaleAs("cashier-ending-twice");
+        enterItem(saleId, "1002", "2", "cashier-ending-twice");
+        endItemEntry(saleId, "cashier-ending-twice").andExpect(status().isOk());
+
+        // 2 x 4.25 = 8.50, and 8 % of it once
+        endItemEntry(saleId, "cashier-ending-twice")
+                .andExpect(status().isConflict())
+                .andExpect(content().string(containsString("That step is not available for this sale.")))
+                .andExpect(content().string(containsString("<td class=\"text-end\">0.68</td>")))
+                .andExpect(content().string(containsString("<td class=\"text-end fw-bold fs-5\">9.18</td>")));
+    }
+
+    @Test
+    void itemEntryIsNotEndedOnSaleWithoutLineWhichStillTakesItems() throws Exception {
+        String saleId = startSaleAs("cashier-ending-nothing");
+
+        // no control offers this: the request did not come from the page
+        endItemEntry(saleId, "cashier-ending-nothing")
+                .andExpect(status().isConflict())
+                .andExpect(content().string(containsString("That step is not available for this sale.")))
+                .andExpect(content().string(containsString("No items yet.")))
+                // the sale is presented with the option it does have
+                .andExpect(content().string(containsString("hx-post=\"/sales/" + saleId + "/lines\"")))
+                .andExpect(content().string(not(containsString("end-of-item-entry"))));
+
+        // still in item entry
+        enterItem(saleId, "1003", "1", "cashier-ending-nothing")
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("Oat milk, 1 l")));
+    }
+
+    @Test
+    void itemEntryIsNotEndedOnTheSaleOfAnotherCashierNorByManagerNorOnSaleWhichDoesNotExist() throws Exception {
+        String saleId = startSaleAs("cashier-owning-end");
+        enterItem(saleId, "1001", "1", "cashier-owning-end");
+
+        endItemEntry(saleId, "cashier-intruding-end")
+                .andExpect(status().isForbidden())
+                .andExpect(content().string(containsString("was started by another cashier")));
+
+        mockMvc.perform(post("/sales/" + saleId + "/end-of-item-entry").with(manager()).with(csrf()))
+                .andExpect(status().isForbidden())
+                .andExpect(content().string(containsString("The checkout is for cashiers")));
+
+        endItemEntry("NOSALE", "cashier-owning-end")
+                .andExpect(status().isNotFound())
+                .andExpect(content().string(containsString("There is no sale <strong>NOSALE</strong>.")));
+
+        // the sale is still in item entry
+        mockMvc.perform(get("/sales/" + saleId).with(cashier("cashier-owning-end")))
+                .andExpect(content().string(containsString("Running total")))
+                .andExpect(content().string(containsString("hx-post=\"/sales/" + saleId + "/end-of-item-entry\"")));
+    }
+
     /*
         A refusal is a page. Reached from a control, it must not land inside the element
         the control targets: the answer tells htmx to replace the <main> of the page with
@@ -414,6 +588,10 @@ class ProcessSaleIT extends AbstractPostgresIT {
     private ResultActions enterItem(String saleId, String itemId, String quantity, String username) throws Exception {
         return mockMvc.perform(post("/sales/" + saleId + "/lines").with(cashier(username)).with(csrf())
                 .param("itemId", itemId).param("quantity", quantity));
+    }
+
+    private ResultActions endItemEntry(String saleId, String username) throws Exception {
+        return mockMvc.perform(post("/sales/" + saleId + "/end-of-item-entry").with(cashier(username)).with(csrf()));
     }
 
     private static String saleIdIn(String html) {
