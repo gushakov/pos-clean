@@ -6,30 +6,31 @@
 </head>
 <body>
 <main class="container py-4">
+    <!--/*@thymesVar id="view" type="com.github.posclean.infrastructure.adapter.web.checkout.CheckoutView"*/-->
     <header th:replace="~{checkout/layout :: header}"></header>
 
     <!-- The outcome of an interaction started from this page replaces the content of
          this element. -->
     <div id="register">
 
-        <!-- Controls: one per option handed to the presenter, none otherwise. -->
+        <!-- Controls: one per option handed to the presenter, none otherwise. The page
+             is handed a view and tests its flags; it decides nothing. -->
         <!-- hx:post, with a colon: the htmx dialect writes the URL and adds the CSRF
              token to the request headers of the control. -->
-        <div th:if="${options.contains('START_NEW_SALE')}" class="mb-4">
+        <div th:if="${view.startOfNewSaleOffered}" class="mb-4">
             <button type="button" hx:post="@{/sales}" hx-target="#register" hx-swap="innerHTML"
                     class="btn btn-primary btn-lg">Start a new sale</button>
         </div>
 
         <section>
             <h2 class="h5">Your sales</h2>
-            <p th:if="${sales.isEmpty()}" class="text-body-secondary">You have not started a sale yet.</p>
-            <ul th:unless="${sales.isEmpty()}" class="list-group">
+            <p th:unless="${view.withSales}" class="text-body-secondary">You have not started a sale yet.</p>
+            <ul th:if="${view.withSales}" class="list-group">
                 <!-- A sale is a link to itself only when its recovery is offered. -->
-                <li th:each="sale : ${sales}" class="list-group-item"
-                    th:with="recoverable=${options.contains('REQUEST_RECOVERY')}">
-                    <a th:if="${recoverable}"
-                       th:href="@{/sales/{saleId}(saleId=${sale.id.value})}">Sale <span th:text="${sale.id.value}">7K3QWD</span></a>
-                    <th:block th:unless="${recoverable}">Sale <span th:text="${sale.id.value}">7K3QWD</span></th:block>
+                <li th:each="saleId : ${view.saleIds}" class="list-group-item">
+                    <a th:if="${view.recoveryOffered}"
+                       th:href="@{/sales/{saleId}(saleId=${saleId})}">Sale <span th:text="${saleId}">7K3QWD</span></a>
+                    <th:block th:unless="${view.recoveryOffered}">Sale <span th:text="${saleId}">7K3QWD</span></th:block>
                 </li>
             </ul>
         </section>

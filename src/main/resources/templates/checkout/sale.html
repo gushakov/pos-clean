@@ -1,18 +1,24 @@
 <!DOCTYPE html>
 <!-- A sale, as the Cashier sees it at the checkout. Only the fragment is ever rendered:
-     the document around it is there to declare the namespaces. A control appears with
-     the interaction it starts, shown only when its option is in the set handed over. -->
+     the document around it is there to declare the namespaces.
+
+     The fragment is handed a view, built by the presenter, and moves it to the page. It
+     decides nothing: an expression is a path into the view, and a th:if tests a flag of
+     the view or that a control is there. -->
 <html lang="en" xmlns:th="http://www.thymeleaf.org"
       xmlns:hx="https://github.com/wimdeblauwe/htmx-spring-boot">
 <body>
 <section th:fragment="sale" class="card">
+    <!-- The type of the view, for the IDE. Thymeleaf drops the comment when it parses
+         the template: nothing of it reaches the page. -->
+    <!--/*@thymesVar id="view" type="com.github.posclean.infrastructure.adapter.web.checkout.SaleView"*/-->
     <div class="card-body">
-        <h2 class="h4 card-title">Sale <span th:text="${sale.id.value}">7K3QWD</span></h2>
+        <h2 class="h4 card-title">Sale <span th:text="${view.saleId}">7K3QWD</span></h2>
 
-        <p th:if="${sale.lines.isEmpty()}" class="card-text text-body-secondary">No items yet.</p>
+        <p th:unless="${view.withLines}" class="card-text text-body-secondary">No items yet.</p>
 
-        <!-- Every figure is computed by the model; nothing is added up here. -->
-        <table th:unless="${sale.lines.isEmpty()}" class="table align-middle">
+        <!-- Every figure arrives as text: nothing is added up or formatted here. -->
+        <table th:if="${view.withLines}" class="table align-middle">
             <thead>
             <tr>
                 <th scope="col">Item</th>
@@ -24,94 +30,94 @@
             </thead>
             <tbody>
             <!-- A line entered without an identifier has no item; a line whose price a
-                 Manager authorized says so, and who. Both are facts of the line. -->
-            <tr th:each="line : ${sale.lines}">
-                <td th:if="${line.itemId != null}" th:text="${line.itemId.value}">1001</td>
-                <td th:if="${line.itemId == null}" class="text-body-secondary">no identifier</td>
+                 Manager authorized says so, and who. -->
+            <tr th:each="line : ${view.lines}">
+                <td th:if="${line.withItemId}" th:text="${line.itemId}">1001</td>
+                <td th:unless="${line.withItemId}" class="text-body-secondary">no identifier</td>
                 <td>
                     <span th:text="${line.description}">Tofu, 400 g</span>
-                    <span th:if="${line.priceAuthorizedBy != null}" class="badge text-bg-warning ms-2">
-                        manual price, authorized by <span th:text="${line.priceAuthorizedBy.value}">manager</span>
+                    <span th:if="${line.priceAuthorized}" class="badge text-bg-warning ms-2">
+                        manual price, authorized by <span th:text="${line.priceAuthorizedBy}">manager</span>
                     </span>
                 </td>
-                <td class="text-end" th:text="${line.unitPrice.amount}">2.50</td>
-                <td class="text-end" th:text="${line.quantity.value}">2</td>
-                <td class="text-end" th:text="${line.total().amount}">5.00</td>
+                <td class="text-end" th:text="${line.unitPrice}">2.50</td>
+                <td class="text-end" th:text="${line.quantity}">2</td>
+                <td class="text-end" th:text="${line.total}">5.00</td>
             </tr>
             </tbody>
             <!-- Step 4 presents a running total; from step 5 the sale has its tax, and the
                  same figure is the subtotal under which the tax and the total stand. -->
             <tfoot>
             <tr>
-                <th scope="row" colspan="4" class="text-end"
-                    th:text="${sale.tax == null} ? 'Running total' : 'Subtotal'">Running total</th>
-                <td class="text-end fw-bold" th:text="${sale.total().amount}">5.00</td>
+                <th th:unless="${view.taxed}" scope="row" colspan="4" class="text-end">Running total</th>
+                <th th:if="${view.taxed}" scope="row" colspan="4" class="text-end">Subtotal</th>
+                <td class="text-end fw-bold" th:text="${view.subtotal}">5.00</td>
             </tr>
-            <tr th:if="${sale.tax != null}">
+            <tr th:if="${view.taxed}">
                 <th scope="row" colspan="4" class="text-end">Tax</th>
-                <td class="text-end" th:text="${sale.tax.amount}">0.40</td>
+                <td class="text-end" th:text="${view.tax}">0.40</td>
             </tr>
-            <tr th:if="${sale.tax != null}">
+            <tr th:if="${view.taxed}">
                 <th scope="row" colspan="4" class="text-end">Total</th>
-                <td class="text-end fw-bold fs-5" th:text="${sale.totalWithTax().amount}">5.40</td>
+                <td class="text-end fw-bold fs-5" th:text="${view.total}">5.40</td>
             </tr>
             </tfoot>
         </table>
 
-        <p th:unless="${sale.acceptsItems()}" class="card-text">
+        <p th:if="${view.awaitingPayment}" class="card-text">
             Item entry has ended. The sale awaits payment.
         </p>
 
         <!-- The step which was taken is not one this sale offers: what follows is the
              sale as it is now, with the controls it has now. -->
-        <div th:if="${refusedOption != null}" class="alert alert-warning" role="alert">
+        <div th:if="${view.optionNotOffered}" class="alert alert-warning" role="alert">
             That step is not available for this sale. Nothing was changed: the sale is shown as it is now.
         </div>
 
         <!-- Why the last entry was rejected, when it was. -->
-        <div th:if="${itemNotFound}" class="alert alert-warning" role="alert">
-            There is no item <strong th:text="${itemIdInForm}">9999</strong>. Nothing was added to the sale.
+        <div th:if="${view.itemNotFound}" class="alert alert-warning" role="alert">
+            There is no item <strong th:text="${view.rejectedItemId}">9999</strong>. Nothing was added to the sale.
         </div>
-        <div th:if="${itemEntryMalformed}" class="alert alert-warning" role="alert">
+        <div th:if="${view.itemEntryMalformed}" class="alert alert-warning" role="alert">
             Enter an item identifier and a quantity of 1 or more. Nothing was added to the sale.
         </div>
 
-        <div th:if="${overrideCodeNotAccepted}" class="alert alert-warning" role="alert">
+        <div th:if="${view.overrideCodeNotAccepted}" class="alert alert-warning" role="alert">
             The override code was not accepted. Nothing was authorized.
         </div>
-        <div th:if="${manualPriceEntryMalformed}" class="alert alert-warning" role="alert">
+        <div th:if="${view.manualPriceEntryMalformed}" class="alert alert-warning" role="alert">
             Enter a description, a price such as 4.50 and a quantity of 1 or more. Nothing was added to the sale.
         </div>
 
         <!-- Manager-authorized mode: the sale holds an override, and offers the one
-             operation it authorizes. The form is here because the option is, and for no
-             other reason. -->
-        <div th:if="${options.contains('ENTER_ITEM_AT_MANUAL_PRICE')}"
+             operation it authorizes. The form is in the view because the option was
+             handed over, and for no other reason; it brings the Manager it names. -->
+        <div th:if="${view.manualPriceForm}"
              class="border border-warning rounded p-3 mb-3">
             <p class="mb-2">
                 <strong>Override authorized by
-                    <span th:text="${sale.overrideGrantedBy?.value}">manager</span>.</strong>
+                    <span th:text="${view.manualPriceForm.authorizedBy}">manager</span>.</strong>
                 One item without an identifier can be entered at the price on its tag.
             </p>
-            <form hx:post="@{/sales/{saleId}/lines/at-manual-price(saleId=${sale.id.value})}"
+            <form hx:post="@{/sales/{saleId}/lines/at-manual-price(saleId=${view.saleId})}"
                   hx-target="#register" hx-swap="innerHTML"
                   class="row g-2 align-items-end" autocomplete="off">
                 <div class="col-sm-5">
                     <label for="manualPriceDescription" class="form-label">Description</label>
                     <input type="text" id="manualPriceDescription" name="description"
                            class="form-control form-control-lg"
-                           th:value="${descriptionInManualPriceForm}" autofocus>
+                           th:value="${view.manualPriceForm.description}" autofocus>
                 </div>
                 <div class="col-sm-2">
                     <label for="manualPrice" class="form-label">Price</label>
                     <input type="text" id="manualPrice" name="price" class="form-control form-control-lg"
-                           inputmode="decimal" th:value="${priceInManualPriceForm}">
+                           inputmode="decimal" th:value="${view.manualPriceForm.price}">
                 </div>
                 <div class="col-sm-2">
                     <label for="manualPriceQuantity" class="form-label">Quantity</label>
                     <input type="text" id="manualPriceQuantity" name="quantity"
                            class="form-control form-control-lg"
-                           inputmode="numeric" th:value="${quantityInManualPriceForm}">
+                           inputmode="numeric" th:value="${view.manualPriceForm.quantity}">
                 </div>
                 <div class="col-sm-3">
                     <button type="submit" class="btn btn-warning btn-lg w-100">Enter at manual price</button>
@@ -120,22 +126,22 @@
         </div>
 
         <!-- The inputs carry no rule of their own (no "required", no "min"): what makes
-             an entry acceptable is decided on the server, and said there. The field has
-             the focus unless the form above is there to take it. -->
-        <form th:if="${options.contains('ENTER_ITEM')}"
-              hx:post="@{/sales/{saleId}/lines(saleId=${sale.id.value})}"
+             an entry acceptable is decided on the server, and said there. Whether the
+             field has the focus is said by the view. -->
+        <form th:if="${view.itemForm}"
+              hx:post="@{/sales/{saleId}/lines(saleId=${view.saleId})}"
               hx-target="#register" hx-swap="innerHTML"
               class="row g-2 align-items-end" autocomplete="off">
             <div class="col-sm-5">
                 <label for="itemId" class="form-label">Item identifier</label>
                 <input type="text" id="itemId" name="itemId" class="form-control form-control-lg"
-                       th:value="${itemIdInForm}"
-                       th:autofocus="${!options.contains('ENTER_ITEM_AT_MANUAL_PRICE')}">
+                       th:value="${view.itemForm.itemId}"
+                       th:autofocus="${view.itemForm.focused}">
             </div>
             <div class="col-sm-3">
                 <label for="quantity" class="form-label">Quantity</label>
                 <input type="text" id="quantity" name="quantity" class="form-control form-control-lg"
-                       inputmode="numeric" th:value="${quantityInForm}">
+                       inputmode="numeric" th:value="${view.itemForm.quantity}">
             </div>
             <div class="col-sm-4">
                 <button type="submit" class="btn btn-primary btn-lg w-100">Enter item</button>
@@ -143,9 +149,9 @@
         </form>
 
         <!-- A control without input is a button, not a form. -->
-        <div th:if="${options.contains('END_ITEM_ENTRY')}" class="mt-3 text-end">
+        <div th:if="${view.endItemEntryOffered}" class="mt-3 text-end">
             <button type="button"
-                    hx:post="@{/sales/{saleId}/end-of-item-entry(saleId=${sale.id.value})}"
+                    hx:post="@{/sales/{saleId}/end-of-item-entry(saleId=${view.saleId})}"
                     hx-target="#register" hx-swap="innerHTML"
                     class="btn btn-outline-primary btn-lg">End item entry</button>
         </div>
@@ -155,12 +161,12 @@
              server nothing: the button names the dialog and the command, in HTML, and no
              script is involved. The System first hears of the override when the code is
              posted. Every answer replaces this card, and the dialog with it. -->
-        <div th:if="${options.contains('AUTHORIZE_OVERRIDE')}" class="mt-3">
+        <div th:if="${view.overrideOffered}" class="mt-3">
             <button type="button" class="btn btn-outline-secondary"
                     commandfor="override-dialog" command="show-modal">Manager override</button>
 
             <dialog id="override-dialog" class="border-0 rounded-3 shadow p-4">
-                <form hx:post="@{/sales/{saleId}/override(saleId=${sale.id.value})}"
+                <form hx:post="@{/sales/{saleId}/override(saleId=${view.saleId})}"
                       hx-target="#register" hx-swap="innerHTML" autocomplete="off">
                     <h3 class="h5">Manager override</h3>
                     <p class="text-body-secondary">

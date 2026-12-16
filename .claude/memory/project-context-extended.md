@@ -356,6 +356,9 @@ is returned to Spring Web MVC to render.
   `ProcessSalePresenterOutputPort` and `ContinueSalePresenterOutputPort`. Ports are
   flat: neither extends the other, and `presentErrorIfUserIsNotCashier` is declared by
   both.
+- **View model** — what `ProcessSalePresenter` hands a template: one model entry,
+  `view`, a `SaleView` or a `CheckoutView` (Lombok `@Value` with a builder, in the
+  package of the presenter), and nothing of the core. See §Frontend specifics.
 - **Composition root** — `UseCaseConfig.processSaleUseCase` takes the presenter by its
   class, `ProcessSalePresenter`, and passes the one instance to the use case and to the
   subcase, which it builds with `new` (a subcase is no bean).
@@ -389,7 +392,10 @@ failing template leaves the response uncommitted.
 
 Recipe — a new presented outcome: add `present*` to the use case's presenter port, call
 it as the last statement of the interaction's branch, implement it in the presenter
-with one `render(...)`, add the template under `templates/<summarygoal>/`.
+with one `render(...)`, add the template under `templates/<summarygoal>/`. What the
+outcome shows beyond the sale is a field of the view (a flag, a text, a control): set it
+in the `present*` method, pin it in the presenter's test, show it in the template under
+that flag.
 
 ## Frontend specifics
 
@@ -400,15 +406,70 @@ with one `render(...)`, add the template under `templates/<summarygoal>/`.
 - No client-side logic: no JavaScript holding domain, validation or workflow rules.
 - UI strings are hard-coded English in the templates; there are no message keys.
 
+View model — what a template of the checkout is handed:
+
+- One model entry, `view`: a `SaleView` for `checkout/sale` (and `checkout/sale-page`,
+  which includes it), a `CheckoutView` for `checkout/checkout`. Neither the `Sale` nor
+  the options reach a template. The refusal pages are handed a text, `saleId`, or
+  nothing.
+- `SaleView` has three parts: the sale as it is stored (`saleId`, `withLines`, `lines`
+  of `SaleLineView`, `subtotal`, `taxed` with `tax` and `total`, `awaitingPayment`);
+  what the outcome says (`optionNotOffered`, `itemNotFound` with `rejectedItemId`,
+  `itemEntryMalformed`, `overrideCodeNotAccepted`, `manualPriceEntryMalformed`: one of
+  them at most); the controls.
+- `ProcessSalePresenter.saleView(sale, options)` gives the first and the third part, as
+  a builder; a `present*` method adds what its outcome says and builds.
+- The presenter reads the options, and facts of the sale through its getters and its
+  totals (`getLines()`, `getTax()`, `getStatus()`, `getOverrideGrantedBy()`, `total()`,
+  `totalWithTax()`). It calls no predicate of `Sale` (`ArchitectureTest`).
+- Every value is a text or a `boolean`. An amount is
+  `Money.getAmount().toPlainString()`. A flag is a `boolean` and never the presence of
+  a text: `th:if` reads the texts "false", "off" and "no" as false.
+- A template declares the type of `view` for the IDE in a parser-level comment,
+  `<!--/*@thymesVar id="view" type="...SaleView"*/-->`, which Thymeleaf removes when it
+  parses the template.
+
+Template grammar — how a template is written, held by `TemplateGrammarTest` over every
+template under `src/main/resources/templates`:
+
+| Attributes | Value |
+|---|---|
+| `th:if`, `th:unless`, `th:text`, `th:value`, `th:autofocus` | one variable expression alone, a plain path: `${view.itemForm.quantity}`, `${line.total}` |
+| `th:each` | `name : ${path}` |
+| `th:href`, `th:src`, `hx:post` | `@{...}`, a URL written in the template; a variable only fills a placeholder, `(saleId=${view.saleId})` |
+| `th:replace` | `~{template :: fragment}` |
+| `th:fragment` | a name |
+
+- No method call, comparison, negation, `?.`, ternary, `and`, literal substitution. The
+  opposite of a flag is `th:unless`; a choice between two texts is two elements.
+- Any other `th:` or `hx:` attribute (`th:with`, `th:switch`, `th:object`, ...) is
+  refused until it is added to the grammar in the test, with the form its value takes.
+- An expression outside these attributes is refused: inlined text (`[[...]]`), a plain
+  attribute, the `data-th-` spelling, a value in single quotes. Comments are not read.
+- The grammar says how an expression is written, not whether its path exists. A
+  property which a view does not have fails the rendering (`SpelEvaluationException`,
+  the error view, 500); a variable which no model holds is silently `null`, so false.
+  Both are pinned in `OneWayFlowIT`.
+
 Options to controls:
 
 - A `present*` method which leaves the actor at the checkout takes a
-  `Set<ProcessSaleOption>`. The presenter puts the names of its constants in the model as
-  `options`.
-- A template shows the control of an option under
-  `th:if="${options.contains('START_NEW_SALE')}"`, and shows no control otherwise.
-  `ProcessSaleIT` renders the checkout with an empty set and asserts that the page has
-  no `<form` and no `hx-` attribute.
+  `Set<ProcessSaleOption>`, and the presenter turns each option into a control of the
+  view. Nothing else puts a control there: the sale is not asked.
+
+  | Option | In the view |
+  |---|---|
+  | `ENTER_ITEM` | `itemForm` (`itemId`, `quantity`, `focused`); `null` without the option |
+  | `ENTER_ITEM_AT_MANUAL_PRICE` | `manualPriceForm` (`authorizedBy`, `description`, `price`, `quantity`); `null` without the option |
+  | `END_ITEM_ENTRY` | `endItemEntryOffered` |
+  | `AUTHORIZE_OVERRIDE` | `overrideOffered` |
+  | `START_NEW_SALE` | `CheckoutView.startOfNewSaleOffered` |
+  | `REQUEST_RECOVERY` | `CheckoutView.recoveryOffered` |
+
+- A control with inputs is an object, which carries what the control shows; a control
+  without input is a flag. A template shows a control under a `th:if` on the object or
+  on the flag, and shows no control otherwise. `ProcessSaleIT` renders the checkout
+  with an empty set and asserts that the page has no `<form` and no `hx-` attribute.
 - A control without input is a `<button type="button" hx:post="@{...}">` with
   `hx-target` and `hx-swap`, and no form. `hx:post` (a colon) belongs to the Thymeleaf
   dialect of `htmx-spring-boot-thymeleaf`: it resolves the URL expression and adds the
@@ -440,7 +501,7 @@ Options to controls:
   sale fragment with status 422, `presentErrorIfItemEntryIsMalformed` with 400; the
   form keeps what was typed and a message says why nothing was added. After a recorded
   entry the form is empty with a quantity of 1; those initial values come from the
-  presenter (`itemIdInForm`, `quantityInForm`), not from the template.
+  presenter (the fields of `view.itemForm`), not from the template.
 - **A step which is not offered is the sale again, as it is.**
   `presentErrorIfOptionIsNotOffered` answers the sale fragment with status 409, one
   message for every option, and the controls of the options the sale has now. It adds
@@ -461,17 +522,18 @@ Options to controls:
   form, naming the Manager of the override, with a
   `<form hx:post="@{/sales/{saleId}/lines/at-manual-price(...)}">` and text inputs
   `description`, `price` and `quantity`. A malformed entry answers the sale fragment
-  with status 400 and what was typed (`descriptionInManualPriceForm`,
-  `priceInManualPriceForm`, `quantityInManualPriceForm`, set by the presenter).
+  with status 400 and what was typed (the fields of `view.manualPriceForm`, set by the
+  presenter).
 - **Focus.** The item identifier has `autofocus` unless the manual-price panel is
-  there, whose description field then has it (`th:autofocus` on a test of the
-  options). The code field has `autofocus` for when its dialog opens; it comes after
-  the item form in the document.
+  there, whose description field then has it. The presenter decides it from the
+  options, as `view.itemForm.focused`. The code field has `autofocus` for when its
+  dialog opens; it comes after the item form in the document.
 - **A line without an item** shows "no identifier" in the item column; a line whose
   price a Manager authorized carries a badge naming them.
-- **Tax and total** are rows of the table's foot, shown when `sale.tax` is there; the
-  first row is then labelled "Subtotal" instead of "Running total". A sale which no
-  longer accepts items says "The sale awaits payment."
+- **Tax and total** are rows of the table's foot, shown when `view.taxed` (the sale has
+  its tax); the first row is then labelled "Subtotal" instead of "Running total". A
+  sale whose status is `AWAITING_PAYMENT` says "The sale awaits payment."
+  (`view.awaitingPayment`).
 - **The control of `ENTER_ITEM`** is a `<form hx:post="@{/sales/{saleId}/lines(...)}">`
   targeting `#register`, with text inputs `itemId` and `quantity`. The inputs carry no
   validation attribute (`required`, `min`, `type="number"`): what makes an entry
@@ -479,8 +541,8 @@ Options to controls:
 - **A template which is only a fragment** (`checkout/sale`) is written as a whole
   document with the fragment in its `<body>`, so that `xmlns:th` and `xmlns:hx` are
   declared on an `<html>` tag which is never rendered.
-- A template computes nothing: line totals and the running total are `line.total()` and
-  `sale.total()`.
+- A template computes nothing and decides nothing: every figure reaches it as a text of
+  the view, every "whether" as a flag.
 - `checkout/layout` holds the `head` and `header` fragments the pages share.
 - **A sale has a URL**, `/sales/{saleId}`. The checkout lists each sale as a plain link
   to it under `REQUEST_RECOVERY`. `presentSuccessfulStartOfNewSale` adds the response
@@ -533,6 +595,27 @@ Static assets come from WebJars, referenced without a version through `th:href` 
 - **Architecture rules for subcases** — `ArchitectureTest`: the slices rule ignores a
   dependency whose target resides in a package holding a class named `*Subcase`, and a
   class so named must reside under `core.usecase`.
+- **Architecture rule for the web adapter** — `webAdapterAsksNoModelWhatItAccepts`: no
+  class under `infrastructure.adapter.web` calls a method of a model which returns a
+  `boolean` and is no getter (`is*`, `get*`, `equals`).
+- **Presenter tests** — `ProcessSalePresenterTest` (no Docker) reads what the presenter
+  hands a template: the view, the name of the template, the status and the headers.
+  The seam is a mocked `ViewRenderer` whose short `render(viewName, model)` is left
+  real (`doCallRealMethod`), so that every outcome arrives as one `FragmentsRendering`,
+  read back through `fragments()`, `status()` and `headers()`. Reading the view of an
+  outcome asserts that `view` is the only entry of the model. The URL of a sale is
+  built from the controller mapping, which asks for the current request: the test sets
+  `RequestContextHolder` with a `MockHttpServletRequest`.
+- **Which test holds what** — a combination (which flag, which focus, which label for
+  which state of a sale) is a case of the presenter test. That a template shows what
+  its view says stays with `ProcessSaleIT`, on the HTML.
+- **`TemplateGrammarTest`** reads the templates from `src/main/resources/templates`, a
+  path relative to the project, and asserts that `sale.html` and `checkout.html` are
+  among what it found. It also feeds the grammar the expressions it must refuse.
+- **`OneWayFlowIT` and a mistyped name** — three probe templates under
+  `src/test/resources/templates/test/` and a typed `ProbeView`: a flag of a typed view
+  reaches the template, a variable which no model holds is silently false, a property
+  which the view does not have ends in the error view.
 - **Rows left by integration tests** — the container is shared by the whole run.
   `PostgresPersistenceAdapterIT` is `@Transactional` and rolls back. The tests which
   must commit (`SpringTransactionAdapterIT`, `ProcessSaleIT`) each use a cashier name of
@@ -626,6 +709,11 @@ Notes:
 - **What an actor types is read by the model**: `Quantity.parse`, `Money.parse`,
   `SaleLine.parseDescription`, each raising `InvalidDomainObjectError`. An interaction
   converts everything typed in one `try` and presents one "malformed" outcome.
+- **A predicate of a model is never named `is*` or `get*`.** It is named for what the
+  model accepts (`acceptsItems`, `canEndItemEntry`). The architecture rule on the web
+  adapter tells a question from a fact by that shape: a `boolean` getter is a fact a
+  presenter may read, any other `boolean` method of a model is a question it may not
+  ask.
 - **A transition which needs evidence builds its own object.**
   `recordLineAtManualPrice` takes the raw facts and reads the Manager from the sale; the
   use case never names who authorized a price.

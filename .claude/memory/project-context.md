@@ -69,7 +69,7 @@ Root package `com.github.posclean` (holds `PosCleanApplication`).
 | `infrastructure.config` | `UseCaseConfig` (composition root), `SecurityConfig` (filter chain, users), `StalePageAccessDeniedHandler` |
 | `infrastructure.adapter.web` | `@WebController`, `ViewRenderer`, `AbstractWebPresenter` |
 | `infrastructure.adapter.web.welcome` | `WelcomeController`, `WelcomePresenter` |
-| `infrastructure.adapter.web.checkout` | `ProcessSaleController`, `ProcessSalePresenter` |
+| `infrastructure.adapter.web.checkout` | `ProcessSaleController`, `ProcessSalePresenter`, the view models `SaleView`, `SaleLineView`, `CheckoutView` |
 | `infrastructure.adapter.persistence` | `PostgresPersistenceAdapter`, `DbMapper`, `SaleDbEntity`, `SaleLineDbEntity`, `SaleDbEntityRepository` |
 | `infrastructure.adapter.catalog` | `InMemoryCatalogAdapter` (stub) |
 | `infrastructure.adapter.tax` | `FlatRateTaxAdapter` (stub) |
@@ -89,11 +89,14 @@ Templates: `src/main/resources/templates/<summarygoal>/`, shared ones in `common
   `POST /sales/{saleId}/end-of-item-entry`, `POST /sales/{saleId}/override` and
   `POST /sales/{saleId}/lines/at-manual-price`
   → `ProcessSaleController` → `ProcessSaleUseCase` → `ProcessSalePresenter` →
-  `checkout/checkout`, `checkout/sale`, `checkout/sale-page`.
+  `checkout/checkout`, `checkout/sale`, `checkout/sale-page`. A template is handed a
+  view model and nothing of the core (see extended §Frontend specifics).
 - Unit tests (`test` phase, no Docker): `ArchitectureTest` (ArchUnit), one `*UseCaseTest`
   per use case, one `*SubcaseTest` per subcase, `ProcessSaleOptionTest`, `SaleTest`,
   `MoneyTest`, `SpringSecurityAdapterTest`,
-  `JNanoIdsAdapterTest`, `InMemoryCatalogAdapterTest`, `FlatRateTaxAdapterTest`.
+  `JNanoIdsAdapterTest`, `InMemoryCatalogAdapterTest`, `FlatRateTaxAdapterTest`,
+  `ProcessSalePresenterTest` (what a template is handed), `TemplateGrammarTest` (how a
+  template may be written).
 - Integration tests (`verify` phase, application context + PostgreSQL container):
   `OneWayFlowIT` (rendering through MockMvc), `SecurityConfigIT`, `PersistenceSetupIT`,
   `ProcessSaleIT` (HTTP to database and back), one `*AdapterIT` per database-backed
