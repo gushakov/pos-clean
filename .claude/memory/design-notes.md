@@ -429,6 +429,54 @@ Left out, on purpose: the five outcome flags moved onto the view as they were (s
 §Open threads, "One message slot"), and the UI text stayed in the templates (§Why UI
 strings are hard-coded).
 
+### Against Martin's diagram
+
+Recorded on 2026-12-16. Martin's diagram of the components and boundaries of a use case
+(Controller, Input Boundary, Interactor, Output Boundary, Presenter, View Model, View)
+is cited from memory.
+
+His three boxes on the output side:
+
+- *Presenter* is `ProcessSalePresenter`, which implements his Output Boundary,
+  `ProcessSalePresenterOutputPort`.
+- *View Model* is `SaleView` with its two forms, `SaleLineView` and `CheckoutView`.
+- *View* is the Thymeleaf templates of the checkout.
+
+Two components stand next to these boxes and are none of them:
+
+- `ViewRenderer` is not the View. It is the mechanism which runs a view: plumbing of
+  the framework, in his outermost ring.
+- `FragmentsRendering` carries more than the view model: the name of the template, the
+  status and the `HX-*` headers. With hypermedia these are decisions of presentation
+  too, and his diagram has no box for them. Here they are the presenter's, and the
+  presenter's test reads them back beside the view.
+
+Where the project departs from the drawing:
+
+- **The presenter is handed the entity.** His interactor passes an Output Data
+  structure across the boundary, and he warns against passing entities. Here a
+  `present*` method receives the `Sale` and the set of options, which is the
+  methodology's choice: an adapter enters the core through use cases and models. It is
+  why the rule "the presenter reads facts and asks no question" had to be written. In
+  his arrangement the entity never reaches the presenter, and the rule is structural.
+- **The presenter starts the view.** In the diagram the Presenter fills the View Model
+  and the View reads it; nothing says who starts the View, and in the usual web
+  framework the controller returns and the framework renders. Here the presenter
+  performs the terminal act (§Why the presenter renders through Spring's view
+  machinery). The dependency he draws still holds: the template depends on the view
+  model, and the presenter knows the template by a name only.
+- **The outcome is in the name of the method.** His output boundary is usually drawn
+  with one `present(OutputData)`. Ours has a method per outcome, and the flags of
+  `SaleView` which say something of the outcome are the image of that name in the view
+  model.
+- **The refusal pages have a degenerate view model**, a loose text or nothing (§Open
+  threads, "The refusal pages are handed a loose text").
+
+What matches his intent exactly is the line between View Model and View: it is his
+Humble Object boundary. The template is hard to test, so it is kept unable to decide
+(`TemplateGrammarTest`), and everything which can be tested is on the presenter's side
+(`ProcessSalePresenterTest`).
+
 ## Agreed for item entry
 
 Design session of 2026-12-14, for `cashierEntersItem` (steps 3–4, 3a, 3b); written on
