@@ -195,8 +195,10 @@ the demo; the sorting is meant to become a traceability table.
   5a-1a. "System signals error" in Larman is an outcome, never `presentError`.
 - *A new interaction* — whenever the actor initiates the step (the table).
 - *A policy or a pure domain service fed values* — price rules, discount rules, void
-  limit, coupon applicability, credit "down to 0", rebates (9a). 3c and 3a-2b collapse
-  into one interaction: a policy says whether the manual price needs an override.
+  limit, coupon applicability, credit "down to 0", rebates (9a). 3c and 3a-2b were
+  meant to collapse into one interaction, a policy saying whether the manual price
+  needs an override. Written for 3a-2b alone, where the override is availability and
+  no policy exists; 3c would reopen that (§Open threads).
 - *An adapter* — the restart of the tax service in 5a; only 5a-1a reaches the use case.
 - *The methodology itself* — `*b`: interactions hold no state, so every step is
   recoverable already.
@@ -226,9 +228,10 @@ mode", "Manager-authorized mode"). Agreed on 2026-12-14:
   and guard. Admissibility depends on state and input, is a policy inside the
   interaction and has its own presented outcome. Removing an item is offered throughout
   3–6; exceeding the void limit is an outcome.
-- *The override grant stays out of the function's signature* until the Manager override
-  is designed: it probably changes admissibility only, though "Manager-authorized mode"
-  may argue for the set itself.
+- *The override of a Manager changes the set itself*, for the operations Larman puts
+  after the override (3a-2b, 4a). It is stored with the sale, so it reaches the
+  function as a predicate of the sale and the signature did not change. See §Agreed for
+  the Manager override.
 - *Handed over explicitly.* Each `present*` which leaves the actor at the checkout takes
   the set as a parameter, computed by the use case; the presenter never asks the sale.
   A use case test asserts the set.
@@ -241,14 +244,17 @@ mode", "Manager-authorized mode"). Agreed on 2026-12-14:
   membership test on the set it was handed; an integration test renders the view with
   an empty set and asserts that no control appears.
 
-**Manager override.** Larman's flow is: the Cashier attempts, the System refuses and
-suggests an override, the Cashier "gets the override and repeats" (3-6a-2a). Proposed:
-`managerAuthorizesOverride(code)` runs at the Cashier's register inside the Cashier's
-session, the Manager being a second principal verified through the security port. It
-persists a single-use grant, consumed in the transaction of the operation it authorizes;
-"Manager-authorized mode" is derived from an unconsumed grant. The guard shared by
-3-6a, 4a and 3a-2b is the one subcase candidate (a guarded prologue). Exceeding the void
-limit is an outcome with a next step, so a domain policy and not a security error.
+**Manager override.** Designed and written for 3a-2b: see §Agreed for the Manager
+override. What was proposed here on 2026-12-14 held: `managerAuthorizesOverride` runs at
+the Cashier's register inside the Cashier's session, the Manager being a second
+principal verified through the security port; the override is stored, single-use and
+spent in the transaction of the operation it authorizes; "Manager-authorized mode" is
+an override which is not spent. What did not hold: no second subcase was needed for a
+shared guard, since the option guard and the transition do that work. Still ahead:
+Larman's 3-6a-2a is the other order (the Cashier attempts, the System refuses and
+suggests an override, the Cashier "gets the override and repeats"), because the void
+limit depends on what is entered. Exceeding it is an outcome with a next step, so a
+domain policy and not a security error.
 
 **Consequences of loading the sale in every interaction.**
 
@@ -561,6 +567,110 @@ book before it is written about.
 So his diagram is `offeredBy`, his precondition is the guard, his `isComplete` is the
 status, and no error is modelled for a step taken out of order.
 
+## Agreed for the Manager override
+
+Design session of 2026-12-16, for `managerAuthorizesOverride` (extension `*a`) and
+`cashierEntersItemAtManualPrice` (extension 3a-2b); written the same day as agreed. What
+exists is in `project-context-extended.md`.
+
+- **3a-2b carries the Manager, and not 4a or 3-6a.** A price override (4a) must address
+  a line, and a line has no identity. Removing an item (3-6a) needs that too, plus the
+  void-limit policy and the open thread on the last line of a taxed sale. The manual
+  price needs one new thing: a line without an item.
+- **Inside the Cashier's session, by a code.** It is Larman's variation `*a` ("an
+  authorization code on the keyboard"), and the Manager's stated interest is "quick
+  override operations". Two alternatives were weighed:
+  - *The Cashier logs out and the Manager logs in.* Not simpler: the Manager must open
+    a sale which the subcase refuses twice (not a Cashier, not the owner), so it needs a
+    second door into the sale. Its one virtue is that the application never handles a
+    credential.
+  - *The Manager approves from a session of their own.* Both actors would be session
+    principals, at the price of a stored request, a page for the Manager and a way to
+    refresh the Cashier's. Larman puts the Manager at the register. Too big for the
+    slice.
+- **The session authenticates the operator of the register, not the actor of every
+  step.** The interaction has two checkpoints: the subcase answers for where (a Cashier,
+  on a sale of their own), the code for who acts. That is what lets an interaction be
+  named `managerAuthorizes…` under the Cashier's principal.
+- **Two interactions and a stored override, not one co-signed form.** A form which
+  carries the line and the code is one request, with no override stored and no mode;
+  real tills do it. Rejected: state stored between the steps of two actors is what the
+  slice is meant to show. The price is that **the grant is blind**: the Manager
+  authorizes, and the Cashier then types any price. Accepted, because it is Larman's
+  order for 3a-2b ("Manager overrides; Cashier enters the price manually") and because
+  the line names the Manager, so the price is on record under their name. Keeping the
+  stored override and letting the Manager see the price means reversing the order (a
+  pending line which the Manager then authorizes), with a pending state and a way to
+  withdraw it. Not taken.
+- **The override changes the set of options, not admissibility.** In 3a-2b and 4a the
+  override comes before the entry; only the void is attempt-first, because its limit
+  depends on what is entered. So `AUTHORIZE_OVERRIDE` is offered throughout item entry
+  ("at any time") and `ENTER_ITEM_AT_MANUAL_PRICE` only while an override is unspent.
+  No "override required" outcome exists. The rule is enforced three times: the form is
+  not rendered, the guard answers 409, the transition refuses as a defect.
+- **The override is one slot on the `Sale`, and ends on a line.** Before it is spent it
+  cannot point at the line it authorizes, which does not exist yet. On the sale it is
+  covered by the sale's version, so the contested consumption needed no detector of its
+  own: of two entries made on one override, the second save is refused. One override,
+  one manual-price line.
+- **No interaction for requesting the override.** "Cashier asks Manager for an
+  override" is between two humans, like step 6, and those steps get no method. The
+  System decides and records nothing at that click; it first hears of the override when
+  the code arrives. A `REQUEST_OVERRIDE` constant would always be offered together with
+  `AUTHORIZE_OVERRIDE`, the sign that it is not a step. Nobody requests the item-entry
+  form either. It becomes an interaction the day the request is stored.
+- **The control is a native `<dialog>` which the page opens by itself.** htmx 4 brings
+  no modal: three queries of its documentation returned no pattern for one, only
+  `hx-confirm` (the browser's confirm box, no input). The button names the dialog and the command in HTML
+  (`command="show-modal"`, documented on MDN's page of the `<dialog>` element), so no
+  script and no request. Rejected: Bootstrap's modal, which needs its script (the pages
+  load its CSS only) and leaves its backdrop behind when swapped away; a dialog loaded
+  from the server, which needs `showModal()` to be modal, a line of script on top of an
+  interaction which decides nothing.
+- **A line without an item is valid when it names the Manager who authorized its
+  price.** The item id is not part of what was sold; it says where the description and
+  the price came from, and a manual line has another source. An implication and not an
+  either-or: 4a will give a catalog line both. Rejected: a reserved item id, which keeps
+  the field mandatory and is what real tills do, but states something false for 3a-2b
+  (the tag had no id) and is really 3c; two sealed line types, the same trade as the
+  sealed phase types (§Open threads).
+- **The transition builds the line.** It takes description, price and quantity, and
+  reads the Manager from the sale's own slot, which it clears. The use case never
+  handles who authorized the price. This is the first concrete answer to the open
+  thread on evidence.
+- **A manual price of 0.00 is accepted.** `Money` allows zero, and a rule against it
+  would have been a rule of the manual line with no requirement behind it.
+- **3c is left out.** A manual category code needs no Manager, so with it the option
+  would always be offered and the override would become a policy.
+
+Decided while writing it:
+
+- **`recordLine` turns away a line which names a Manager.** Otherwise the door of the
+  catalog items would be a way round the override: a caller could build the line itself.
+  `IllegalArgumentException` and not the transition error: it is a wrong argument in
+  every state.
+- **An override which is not spent stays, and ends with item entry.** An item of the
+  catalog entered in Manager-authorized mode does not spend it: that is no Manager-mode
+  operation. With one such operation the override can only ever be spent on what it was
+  given for, so there is no control to give it back. `endItemEntry` drops it, and the
+  constructor refuses an override on a sale which is not in item entry: a state nothing
+  would offer and nothing would spend. That invariant goes when an override authorizes
+  something after step 5 (3-6a runs to step 6).
+- **A code which is not accepted is the sale again, with 403.** No refusal page: the
+  Cashier stays on the sale, and the Manager types again. The presenter is not handed
+  the code.
+- **The guard comes before the code.** A sale which holds an override answers 409
+  whatever was typed, so the answer says nothing about the code.
+- **The codes are a stub next to the users, and not the Manager's password.** A code
+  identifies and authenticates in one piece, as a swiped card does; a user store is
+  asked "is this the password of that user", not "whose password is this".
+- **A description has a length, now that an actor types one.** 200 characters, checked
+  by `SaleLine` for every line; `parseDescription` is the reading of what was typed,
+  beside `Quantity.parse` and `Money.parse`.
+- **A typed amount is a plain decimal number.** No sign and no exponent: a few
+  characters with an exponent make an enormous number. How many decimals an amount has
+  stays a rule of the constructor.
+
 ## Why the prologue is a subcase
 
 Decided on 2026-12-15, ahead of `cashierEndsItemEntry`, which would have been the third
@@ -720,6 +830,17 @@ model says. Whether it earns its place is decided by the first option which depe
 more than the sale. The interaction itself is six statements, of which two are the
 subcase and the guard.
 
+After the Manager override, the first interaction of a second actor: the four-step
+shape fits both interactions without adjustment, and neither needed a port beyond one
+new primitive on the security port. The second actor cost a checkpoint and nothing
+structural: the subcase written for the Cashier opens the Manager's interaction too,
+because the session it checks is still the Cashier's. The single-use grant came out as
+one nullable field, two predicates and two transitions, and its contested consumption
+was already covered by the version of the sale. The function of options now says
+something a status alone does not (the same status, two sets), though still from the
+sale alone. What the slice did not test is the override as admissibility: no outcome
+"this needs an override" exists, and the void will need one.
+
 ### Is UC1 a good exercise for Clean DDD? (assessment of 2026-12-14)
 
 Taken after two interactions, neither with domain logic: no load-guard-mutate, no
@@ -800,9 +921,12 @@ result to write about.
   changes that goes with the thread on `presentError` under htmx.
 - **Should a transition demand evidence of the check made before it.** For a rule the
   model can state and not enforce (the void limit: removing a line knows no actor), the
-  use case is the only guarantor. The single-use grant, consumed by the operation it
-  authorizes, would be such evidence. Open: a rule of the project, or left to the use
-  case and its tests.
+  use case is the only guarantor. The override is the first case of such evidence:
+  `recordLineAtManualPrice` requires it, spends it and writes its Manager on the line
+  (§Agreed for the Manager override). It worked there because the evidence is stored
+  state of the same aggregate. Still open: whether that is a rule of the project, and
+  what the evidence is for a check whose result is not stored (the void limit under the
+  limit, with no Manager involved).
 - **Sealed phase types, considered and not taken.** The two statuses hold different
   data (the tax): the constructor's two cross-checks and the throwing `totalWithTax()`
   are a sum type written as an enum and a nullable field. Phase types would carry the
@@ -821,12 +945,28 @@ result to write about.
   landing page: the Cashier uses the browser. Whether leaving a sale for the landing
   page is an option (a constant for `cashierVisitsCheckout`) belongs with the
   one-sale-per-cashier thread.
-- **Manager override (`*a`).** A single-use grant given at the Cashier's register is
-  proposed in §Cut of UC1 into interactions, and Larman's variation `*a` (an
-  authorization code typed on the keyboard) supports it. Open: the name
-  `managerAuthorizesOverride` says Manager while the session's principal is the
-  Cashier, and whether the shared guard is a second subcase, composed beside
-  `ContinueSaleSubcase` and not nested under it.
+- **What an override authorizes, once it authorizes more than one thing.** Today an
+  override is spent by the one Manager-mode operation which exists, so it carries no
+  kind. With 4a or the void (3-6a-2a) an override given for one could be spent on the
+  other: it then needs a scope, named by whoever asks for it. The void is also the
+  other order (attempt, refusal, override, repeat), and its line disappears, so the
+  Manager has no line to be written on.
+- **An override which is given and not wanted.** It stays on the sale until spent or
+  until item entry ends; no control gives it back. Larman's "System reverts to
+  Cashier-authorized mode" follows the operation and says nothing of an override which
+  is not used. An exclusive mode with a cancel control was the alternative.
+- **Extension 3c.** A manual category code (flowers, cards) is a manual price which no
+  Manager authorizes. Written into `cashierEntersItemAtManualPrice` as first planned, it
+  makes the option always offered and the override a policy on the category; as an
+  interaction of its own it leaves the override as it is. The line would then have an
+  item-like code and no authorizer, which the constructor of `SaleLine` allows already.
+- **The override code is guessed without limit.** Nothing counts the attempts or slows
+  them. A demo, but a real register would lock.
+- **A typed price larger than the column.** `Money` has no upper bound and
+  `unit_price` is `numeric(12,2)`: a price of eleven digits or more before the point
+  passes every checkpoint and fails at the save, as a fault of the store
+  (`presentError`). A bound would be a rule of the line or a policy on manual prices;
+  neither has a requirement behind it yet.
 - **Customer steps with two actors.** 7b-1 (Customer enters credit account information)
   and 7b-8 (Customer signs) have no system actor here. Proposed: the Cashier keys the
   account, and the signature is on paper. Larman's p. 72 allows both (variations 7a and
@@ -853,6 +993,11 @@ result to write about.
   with its three `HX-*` headers on the response; the control of a tab whose user has
   changed makes the tab reload and land on the refusal page (`HX-Refresh` on a 403 is
   honoured by htmx 4). Not seen: a refusal reached from a control replacing `<main>`.
+  Not seen either, since the Manager override was written (2026-12-16): the dialog
+  opened by `command="show-modal"` and closed by `command="close"` or Escape, the code
+  field taking the focus in it, the dialog gone after the swap, the browser not offering
+  to keep the code, the manual-price panel taking the focus. All of it is asserted on
+  the HTML only.
 - **The refusals cannot be reached from a control today, except by a forged request.**
   A change of user changes the CSRF token, so a stale tab never gets as far as the use
   case (§Why a stale page is told to reload, and by whom). They become reachable within

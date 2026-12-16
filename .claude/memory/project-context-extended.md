@@ -20,24 +20,38 @@ exists only once an interaction must persist or present it.
 - `Sale` (`core.model.sale`) — `SaleId id`, `UserId cashierId` (the Cashier who started
   it), `List<SaleLine> lines` (in the order of entry, never `null`, not modifiable; a
   sale built without lines has none), `SaleStatus status` (never `null`; a sale built
-  without one is in item entry), `Money tax` (`null` in item entry), `Integer version`.
-  Equal by id.
+  without one is in item entry), `Money tax` (`null` in item entry),
+  `UserId overrideGrantedBy` (the Manager whose override is not spent; `null` when the
+  sale holds none), `Integer version`. Equal by id.
   - `SaleStatus` — `ITEM_ENTRY`, `AWAITING_PAYMENT`. The constructor refuses a sale in
-    item entry with a tax and a sale awaiting payment without one.
+    item entry with a tax, a sale awaiting payment without one, and an override on a
+    sale which is not in item entry.
   - Predicates: `acceptsItems()` (in item entry), `canEndItemEntry()` (in item entry
-    with at least one line).
+    with at least one line), `acceptsOverride()` (in item entry, holding none),
+    `acceptsItemsAtManualPrice()` (in item entry, holding one).
   - Transitions, each returning another `Sale` and raising
-    `InvalidStateTransitionError` when its predicate is false: `recordLine(SaleLine)`
-    (the line after those the sale has; private `@With` on `lines`, so through the
-    validating constructor) and `endItemEntry(Money tax)` (awaiting payment, with the
-    tax).
+    `InvalidStateTransitionError` when its predicate is false:
+    - `recordLine(SaleLine)` — the line after those the sale has; an override the sale
+      holds stays. A line which names a Manager is turned away with
+      `IllegalArgumentException`, whatever the state.
+    - `endItemEntry(Money tax)` — awaiting payment, with the tax; an override which was
+      not spent is dropped.
+    - `grantOverride(UserId managerId)` — the sale holding the override.
+    - `recordLineAtManualPrice(String description, Money unitPrice, Quantity quantity)`
+      — builds the line itself, without an item id and with `priceAuthorizedBy` read
+      from the override, which it clears.
   - `total()` is the sum of the line totals, before taxes. `totalWithTax()` adds the
     stored tax and raises `IllegalStateException` for a sale which has none.
   - `version` is opaque to the model: set by the store on load, checked by it on save,
     `null` for a sale which was never saved.
-- `SaleLine` — value object: `ItemId itemId`, `String description`, `Money unitPrice`,
-  `Quantity quantity`; `total()` is price times quantity. It has no identity; the same
-  item entered twice makes two equal lines.
+- `SaleLine` — value object: `ItemId itemId` (`null` for an item entered without an
+  identifier), `String description` (not blank, 200 characters at most),
+  `Money unitPrice`, `Quantity quantity`, `UserId priceAuthorizedBy` (the Manager whose
+  override authorized the price; `null` for the price of the catalog); `total()` is
+  price times quantity. The constructor refuses a line with neither an item id nor an
+  authorizer. `SaleLine.parseDescription(String)` reads what an actor typed (stripped)
+  and raises `InvalidDomainObjectError` for a blank or too long text. A line has no
+  identity; the same item entered twice makes two equal lines.
 - `Quantity` — an `int value` of 1 or more. `Quantity.parse(String)` reads what an actor
   typed and raises `InvalidDomainObjectError` for anything else (blank, zero, a fraction,
   a word).
@@ -45,7 +59,10 @@ exists only once an interaction must persist or present it.
   coding scheme.
 - `Money` (`core.model.money`) — a `BigDecimal amount`, never negative, no fraction
   smaller than a hundredth, kept at scale 2 (so `2.5` equals `2.50`); no currency.
-  `plus(Money)`, `times(int)`, `Money.ZERO`.
+  `plus(Money)`, `times(int)`, `Money.ZERO`. `Money.parse(String)` reads what an actor
+  typed, a plain decimal number (digits, possibly a point and digits; no sign, no
+  exponent, no comma), and raises `InvalidDomainObjectError` for anything else. Zero is
+  an amount.
 - `SaleId` — a non-blank `String value`, short because a human types it back. The
   model does not know how ids are minted: alphabet and length belong to the ids adapter.
 - `UserId` (`core.model.user`) — non-blank `String value`; for the in-memory users, the
@@ -63,8 +80,8 @@ and `@Builder` on the validating constructor for an entity.
 
 - `welcome` — `userVisitsWelcomePage`: presents the welcome page. Open to anyone, no
   actor assertion; the page links to the checkout.
-- `checkout` — `ProcessSaleUseCase`, Larman's UC1. Actor of every interaction so far:
-  Cashier.
+- `checkout` — `ProcessSaleUseCase`, Larman's UC1. Actor of every interaction but one:
+  Cashier. `managerAuthorizesOverride` is the Manager's.
   - `cashierVisitsCheckout` (the precondition of UC1): loads the sales the Cashier has
     started and presents the checkout with the options `{START_NEW_SALE}`, plus
     `REQUEST_RECOVERY` when there is at least one sale.
@@ -87,6 +104,22 @@ and `@Builder` on the validating constructor for an entity.
     saves the sale in one transaction block, presents it with
     `presentSuccessfulEndOfItemEntry`. The tax call comes before the block. Extensions
     5a and 5a-1a are not written.
+  - `managerAuthorizesOverride(saleId, overrideCode)` (extension `*a`, step 1; variation
+    `*a`, a code on the keyboard): the subcase (the session is a Cashier's, on a sale of
+    their own), the guard on `AUTHORIZE_OVERRIDE`, then
+    `securityOps.assertThatOverrideCodeIsOfManager(code)`, which yields the Manager's
+    `UserId`; `sale.grantOverride(managerId)`, saved in one transaction block, presented
+    with `presentSuccessfulAuthorizationOfOverride`. Outcome of its own:
+    `presentErrorIfOverrideCodeIsNotAccepted(sale, options)`, which is not handed the
+    code. The Manager never signs in at the register.
+  - `cashierEntersItemAtManualPrice(saleId, description, price, quantity)` (extension
+    3a-2b; extension `*a`, steps 2 and 3), all as strings: the subcase, the guard on
+    `ENTER_ITEM_AT_MANUAL_PRICE`, then `SaleLine.parseDescription`, `Money.parse` and
+    `Quantity.parse`; `sale.recordLineAtManualPrice(...)`, saved in one transaction
+    block, presented with `presentSuccessfulEntryOfItemAtManualPrice`. Outcome of its
+    own: `presentErrorIfManualPriceEntryIsMalformed`, which leaves the override unspent.
+    It asks nothing of the catalog and checks no code. There is no "override required"
+    outcome: without an override the option is missing. Extension 3c is not written.
   - **The guard**, in every interaction which is a step of a sale: right after the
     subcase and before any input is read, `offeredBy(sale).contains(<its own option>)`;
     otherwise `presentErrorIfOptionIsNotOffered(sale, option, options)`, the one
@@ -98,8 +131,8 @@ and `@Builder` on the validating constructor for an entity.
     refusal of their own.
   - `ProcessSaleOption` — enum of what an actor may do next at the checkout, one
     constant per interaction reached through a control: `START_NEW_SALE`,
-    `REQUEST_RECOVERY`, `ENTER_ITEM`, `END_ITEM_ENTRY`. It lives in the use case
-    package, next to the presenter port.
+    `REQUEST_RECOVERY`, `ENTER_ITEM`, `ENTER_ITEM_AT_MANUAL_PRICE`, `END_ITEM_ENTRY`,
+    `AUTHORIZE_OVERRIDE`. It lives in the use case package, next to the presenter port.
   - `ProcessSaleOption.offeredBy(Sale)` — the function from the stored state of a sale
     to the set of its next options (not modifiable), composed from the predicates of
     `Sale`. It gives the set handed to every `present*` which shows a sale, and the
@@ -107,9 +140,15 @@ and `@Builder` on the validating constructor for an entity.
 
     | State of the sale | Options |
     |---|---|
-    | item entry, no line | `ENTER_ITEM` |
-    | item entry, one line or more | `ENTER_ITEM`, `END_ITEM_ENTRY` |
+    | item entry, no line, no override | `ENTER_ITEM`, `AUTHORIZE_OVERRIDE` |
+    | item entry, one line or more, no override | `ENTER_ITEM`, `END_ITEM_ENTRY`, `AUTHORIZE_OVERRIDE` |
+    | item entry, no line, override unspent | `ENTER_ITEM`, `ENTER_ITEM_AT_MANUAL_PRICE` |
+    | item entry, one line or more, override unspent | `ENTER_ITEM`, `ENTER_ITEM_AT_MANUAL_PRICE`, `END_ITEM_ENTRY` |
     | awaiting payment | none: no payment interaction exists yet |
+
+    The override adds one option and removes one; what the sale offered before, it
+    still offers. `AUTHORIZE_OVERRIDE` is the one option taken by another actor than
+    the Cashier.
 
     The options of the checkout (`START_NEW_SALE`, `REQUEST_RECOVERY`) depend on the
     list of sales and are still stated inline in `cashierVisitsCheckout`.
@@ -149,7 +188,8 @@ and `@Builder` on the validating constructor for an entity.
   `TransactionTemplate`; it wraps `TransactionException` only, what the action throws
   leaves as itself.
 - `infrastructure.adapter.security` — `SpringSecurityAdapter`: reads the
-  `SecurityContextHolder`. See §Security specifics.
+  `SecurityContextHolder`, and asks `ManagerOverrideCodes` whose override code was
+  given. See §Security specifics.
 
 Driven adapters are `@Component`s; none depends on another (`ArchitectureTest`).
 
@@ -165,7 +205,11 @@ The database is PostgreSQL; its schema is owned by Flyway.
   No table of products: a line stores the description and the price it was given.
   `V3.0__sale_status_and_tax.sql`: `sale.status varchar(30) not null` (the name of the
   `SaleStatus` constant) and `sale.tax numeric(12,2)`, null in item entry. The total
-  with taxes is not stored.
+  with taxes is not stored. `V4.0__manager_override.sql`:
+  `sale.override_granted_by varchar(100)` (null when the sale holds no override),
+  `sale_line.item_id` becomes nullable, `sale_line.price_authorized_by varchar(100)`,
+  and the check constraint `sale_line_item_or_authorized_price` (one of the two is
+  there).
 - **Gateway** — `PersistenceGatewayOutputPort`: `saveSale(Sale)`,
   `findSale(SaleId)` (an `Optional`: a missing sale is an answer, not a fault),
   `findSalesOfCashier(UserId)` (in the order of the ids). The adapter holds the Spring Data
@@ -189,9 +233,10 @@ The database is PostgreSQL; its schema is owned by Flyway.
   the all-arguments constructor on one side and the model's builder on the other, with
   `default` methods for the value objects. The `@Version` field also has `@With`: it is
   how Spring Data sets the new version on an immutable entity.
-- **`DbMapper` and what is absent or unknown** — the two `Money` methods pass `null`
-  through (MapStruct calls a hand-written method without a null check), for the tax of
-  a sale in item entry. A stored status which is no `SaleStatus` raises
+- **`DbMapper` and what is absent or unknown** — the `Money`, `UserId` and `ItemId`
+  methods pass `null` through in both directions (MapStruct calls a hand-written method
+  without a null check): the tax of a sale in item entry, the Manager of an override
+  which was not given, the item of a line at a manual price. A stored status which is no `SaleStatus` raises
   `InvalidDomainObjectError`, so the gateway wraps it like any row which no longer
   makes a valid model.
 
@@ -215,7 +260,16 @@ other request requires authentication, with Spring Security's default login form
 its default `/logout` page). It also declares the three in-memory users, `cashier` and
 `cashier2` (role `CASHIER`) and `manager` (role `MANAGER`), each with its name as
 password. The second Cashier exists so that the "sale of another cashier" refusal can be
-reached in a browser.
+reached in a browser. Next to the users it declares the bean `ManagerOverrideCodes`,
+which maps the override code `4711` to the user name `manager`.
+
+**A second actor in the session of the first.** The Manager authorizes an override at
+the register of a Cashier and does not sign in there: the session's principal stays the
+Cashier, and the security context is not touched. The Manager is known by the override
+code alone, which identifies and authenticates in one piece. The code travels as the
+form parameter `overrideCode` of a `POST` in the Cashier's session, is compared as it is
+given, and is never logged, stored or handed to a presenter. Nothing limits the number
+of attempts.
 
 **A control whose CSRF token is no longer the session's** (the session expired, or
 another user signed in since the page was rendered) is refused by the CSRF filter
@@ -229,12 +283,16 @@ handler. The handler presents nothing and calls no use case.
 The filter chain decides authentication only. The actor of an interaction is asserted
 in the use case, through `SecurityOperationsOutputPort`:
 
-- primitives implemented by the adapter: `userUniqueId()`, `hasRole(String)`; both raise
-  `AuthenticationRequiredError` without an authenticated user;
+- primitives implemented by the adapter: `userUniqueId()`, `hasRole(String)`, which both
+  raise `AuthenticationRequiredError` without an authenticated user, and
+  `findManagerByOverrideCode(String)`, an `Optional<UserId>` which does not read the
+  security context;
 - assertions written as default methods: `assertThatUserIsCashier()`, which raises
-  `InsufficientPrivilegesError`, and `assertThatUserIsCashierOfSale(Sale)`, called after
-  the load, which raises `SaleBelongsToAnotherCashierError`. Each is caught at the
-  assertion and presented as a named outcome.
+  `InsufficientPrivilegesError`; `assertThatUserIsCashierOfSale(Sale)`, called after
+  the load, which raises `SaleBelongsToAnotherCashierError`; and
+  `assertThatOverrideCodeIsOfManager(String)`, which returns the Manager's `UserId` or
+  raises `OverrideCodeNotAcceptedError`. Each is caught at the assertion and presented
+  as a named outcome.
 
 Recipe — the actor checkpoint, first statement of an interaction which acts on no sale:
 
@@ -258,6 +316,18 @@ try {
     // the actor has been shown the refusal: nothing is left to present
 } catch (Exception e) {
     presenter.presentError(e);
+}
+```
+
+Recipe — a second actor known by a code, after the subcase and the guard:
+
+```java
+UserId managerId;
+try {
+    managerId = securityOps.assertThatOverrideCodeIsOfManager(overrideCodeArg);
+} catch (OverrideCodeNotAcceptedError e) {
+    presenter.presentErrorIfOverrideCodeIsNotAccepted(sale, options);
+    return;
 }
 ```
 
@@ -377,6 +447,28 @@ Options to controls:
   no `HX-Retarget`: every control of a sale targets `#register`.
 - **The control of `END_ITEM_ENTRY`** is a `<button type="button">` with
   `hx:post="@{/sales/{saleId}/end-of-item-entry(...)}"`, targeting `#register`.
+- **The control of `AUTHORIZE_OVERRIDE`** is a native `<dialog id="override-dialog">`
+  in the sale fragment, holding a form with `hx:post="@{/sales/{saleId}/override(...)}"`
+  and one `type="password"` input, `overrideCode`. It is opened by a button with
+  `commandfor="override-dialog" command="show-modal"` and closed by one with
+  `command="close"` (HTML invoker commands): no script, and no request until the code
+  is posted. Every answer replaces the content of `#register`, and the dialog with it.
+  The input has `autocomplete="one-time-code"`, a hint against the browser offering to
+  keep the code.
+- **A code which is not accepted is the sale again**, with status 403, a message and
+  the dialog closed. It is no refusal page and adds no `HX-Retarget`.
+- **The control of `ENTER_ITEM_AT_MANUAL_PRICE`** is a bordered panel above the item
+  form, naming the Manager of the override, with a
+  `<form hx:post="@{/sales/{saleId}/lines/at-manual-price(...)}">` and text inputs
+  `description`, `price` and `quantity`. A malformed entry answers the sale fragment
+  with status 400 and what was typed (`descriptionInManualPriceForm`,
+  `priceInManualPriceForm`, `quantityInManualPriceForm`, set by the presenter).
+- **Focus.** The item identifier has `autofocus` unless the manual-price panel is
+  there, whose description field then has it (`th:autofocus` on a test of the
+  options). The code field has `autofocus` for when its dialog opens; it comes after
+  the item form in the document.
+- **A line without an item** shows "no identifier" in the item column; a line whose
+  price a Manager authorized carries a badge naming them.
 - **Tax and total** are rows of the table's foot, shown when `sale.tax` is there; the
   first row is then labelled "Subtotal" instead of "Running total". A sale which no
   longer accepts items says "The sale awaits payment."
@@ -468,6 +560,16 @@ Static assets come from WebJars, referenced without a version through `th:href` 
   itself, with no other presentation. `PostgresPersistenceAdapterIT` produces the
   conflict for real, with two saves made from the same loaded sale.
 - A sale which stands for a loaded one in a use case test is built with a version.
+- **The Manager in a use case test** is a stubbed
+  `securityOps.assertThatOverrideCodeIsOfManager("4711")`; a refused code is the same
+  call throwing `OverrideCodeNotAcceptedError`. The assertion itself is tested through
+  the adapter, built with its own `ManagerOverrideCodes`.
+- **The Manager in `ProcessSaleIT`** is the parameter `overrideCode=4711` on a request
+  signed in as a cashier: `authorizeOverride(saleId, code, username)`. A wrong code in
+  a test is a word (`not-the-code`): a string of digits could occur in a CSRF token of
+  the answer.
+- `ProcessSaleIT.inputWithId(id, html)` gives the tag of an input, to assert which
+  field has `autofocus`.
 - After renaming or deleting a test class, build with `clean`: the old `.class` stays
   in `target/test-classes` and still runs.
 
@@ -521,6 +623,12 @@ Notes:
   `(message, cause)` constructor; a port whose adapter cannot fail (ids) has none.
   `SecurityError` is the exception to the naming: a refusal, not a fault of the port.
 - **Ids in test fixtures** look like minted ones: six characters such as `7K3QWD`.
+- **What an actor types is read by the model**: `Quantity.parse`, `Money.parse`,
+  `SaleLine.parseDescription`, each raising `InvalidDomainObjectError`. An interaction
+  converts everything typed in one `try` and presents one "malformed" outcome.
+- **A transition which needs evidence builds its own object.**
+  `recordLineAtManualPrice` takes the raw facts and reads the Manager from the sale; the
+  use case never names who authorized a price.
 - **The `*Subcase` suffix is load-bearing.** A package under `core.usecase` is a
   subcase's when it holds a class so named; nothing else carries the suffix. A subcase
   is named for what the actor does (`ContinueSale`, `cashierContinuesSale`), with

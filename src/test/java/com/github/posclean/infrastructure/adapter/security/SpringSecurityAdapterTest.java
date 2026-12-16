@@ -5,6 +5,7 @@ import com.github.posclean.core.model.sale.SaleId;
 import com.github.posclean.core.model.user.UserId;
 import com.github.posclean.core.port.security.AuthenticationRequiredError;
 import com.github.posclean.core.port.security.InsufficientPrivilegesError;
+import com.github.posclean.core.port.security.OverrideCodeNotAcceptedError;
 import com.github.posclean.core.port.security.SaleBelongsToAnotherCashierError;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -14,11 +15,14 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.util.Map;
+
 import static org.assertj.core.api.Assertions.*;
 
 class SpringSecurityAdapterTest {
 
-    SpringSecurityAdapter adapter = new SpringSecurityAdapter();
+    SpringSecurityAdapter adapter = new SpringSecurityAdapter(
+            new ManagerOverrideCodes(Map.of("4711", "manager")));
 
     @AfterEach
     void clearSecurityContext() {
@@ -72,6 +76,43 @@ class SpringSecurityAdapterTest {
         SecurityContextHolder.getContext().setAuthentication(anonymous);
 
         assertThatThrownBy(adapter::userUniqueId).isInstanceOf(AuthenticationRequiredError.class);
+    }
+
+    /*
+        A Manager at the register of a Cashier: known by the override code, whoever the
+        user of the session is, and without becoming that user.
+     */
+
+    @Test
+    void managerIsKnownByTheirOverrideCodeWhileTheCashierStaysTheUserOfTheSession() {
+        authenticated("cashier", "ROLE_CASHIER");
+
+        assertThat(adapter.findManagerByOverrideCode("4711")).contains(new UserId("manager"));
+        assertThat(adapter.assertThatOverrideCodeIsOfManager("4711")).isEqualTo(new UserId("manager"));
+
+        assertThat(adapter.userUniqueId()).isEqualTo(new UserId("cashier"));
+        assertThat(adapter.hasRole("CASHIER")).isTrue();
+        assertThat(adapter.hasRole("MANAGER")).isFalse();
+    }
+
+    @Test
+    void whatIsTheCodeOfNoManagerIsNotAccepted() {
+        authenticated("cashier", "ROLE_CASHIER");
+
+        for (String code : new String[]{null, "", "  ", "0000", "47 11", "manager", " 4711"}) {
+            assertThat(adapter.findManagerByOverrideCode(code))
+                    .as("code given as <%s>", code)
+                    .isEmpty();
+            assertThatThrownBy(() -> adapter.assertThatOverrideCodeIsOfManager(code))
+                    .as("code given as <%s>", code)
+                    .isInstanceOfSatisfying(OverrideCodeNotAcceptedError.class, error -> {
+                        assertThat(error.isUserAuthenticated()).isTrue();
+                        // the refusal does not repeat what was typed
+                        if (code != null && !code.isBlank()) {
+                            assertThat(error.getMessage()).doesNotContain(code.strip());
+                        }
+                    });
+        }
     }
 
     private void authenticated(String username, String authority) {

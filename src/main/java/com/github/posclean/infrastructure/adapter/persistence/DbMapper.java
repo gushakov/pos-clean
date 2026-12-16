@@ -33,24 +33,29 @@ public interface DbMapper {
         return new SaleId(value);
     }
 
+    /*
+        What is not there stays absent, in both directions: the Manager of an override
+        which was not given, the item of a line entered without an identifier, the tax of
+        a sale in item entry. MapStruct calls these methods without a null check. Where a
+        value is required, the model's constructor says so.
+     */
+
     default String convert(UserId userId) {
-        return userId.getValue();
+        return userId == null ? null : userId.getValue();
     }
 
     default UserId convertToUserId(String value) {
-        return new UserId(value);
+        return value == null ? null : new UserId(value);
     }
 
     default String convert(ItemId itemId) {
-        return itemId.getValue();
+        return itemId == null ? null : itemId.getValue();
     }
 
     default ItemId convertToItemId(String value) {
-        return new ItemId(value);
+        return value == null ? null : new ItemId(value);
     }
 
-    // an amount which is not there stays absent: the tax of a sale in item entry. Where
-    // an amount is required, the model's constructor says so.
     default BigDecimal convert(Money money) {
         return money == null ? null : money.getAmount();
     }

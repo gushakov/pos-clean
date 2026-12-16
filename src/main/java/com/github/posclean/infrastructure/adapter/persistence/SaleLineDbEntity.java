@@ -13,6 +13,7 @@ import java.math.BigDecimal;
 @Value
 public class SaleLineDbEntity {
 
+    // null for an item entered without an identifier
     String itemId;
 
     String description;
@@ -20,5 +21,8 @@ public class SaleLineDbEntity {
     BigDecimal unitPrice;
 
     int quantity;
+
+    // the user name of the Manager who authorized the price; null for the price of the item
+    String priceAuthorizedBy;
 
 }

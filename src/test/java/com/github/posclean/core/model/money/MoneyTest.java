@@ -43,6 +43,26 @@ class MoneyTest {
         assertThat(money("2.99").times(3)).isEqualTo(money("8.97"));
     }
 
+    @Test
+    void amountIsReadFromWhatWasTyped() {
+        assertThat(Money.parse("4.5")).isEqualTo(money("4.50"));
+        assertThat(Money.parse(" 12 ")).isEqualTo(money("12.00"));
+        assertThat(Money.parse("0.99")).isEqualTo(money("0.99"));
+        // nothing to pay is an amount
+        assertThat(Money.parse("0")).isEqualTo(Money.ZERO);
+        assertThat(Money.parse("0.00")).isEqualTo(Money.ZERO);
+    }
+
+    @Test
+    void whatIsNoPlainDecimalNumberWithTwoDecimalsAtMostIsNoAmount() {
+        for (String text : new String[]{null, "", "  ", "-1", "+1", "4,50", "4.505", "4.", ".5", "1e3",
+                "four", "4.50 EUR", "1 000"}) {
+            assertThatThrownBy(() -> Money.parse(text))
+                    .as("amount typed as <%s>", text)
+                    .isInstanceOf(InvalidDomainObjectError.class);
+        }
+    }
+
     private static Money money(String amount) {
         return new Money(new BigDecimal(amount));
     }

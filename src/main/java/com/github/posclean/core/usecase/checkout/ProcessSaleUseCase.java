@@ -13,6 +13,7 @@ import com.github.posclean.core.port.catalog.CatalogOperationsOutputPort;
 import com.github.posclean.core.port.ids.IdsOperationsOutputPort;
 import com.github.posclean.core.port.persistence.PersistenceGatewayOutputPort;
 import com.github.posclean.core.port.security.InsufficientPrivilegesError;
+import com.github.posclean.core.port.security.OverrideCodeNotAcceptedError;
 import com.github.posclean.core.port.security.SecurityOperationsOutputPort;
 import com.github.posclean.core.port.tax.TaxOperationsOutputPort;
 import com.github.posclean.core.port.transaction.TransactionOperationsOutputPort;
@@ -224,6 +225,116 @@ public class ProcessSaleUseCase implements ProcessSaleInputPort {
             txOps.doInTransaction(() -> gatewayOps.saveSale(saleAwaitingPayment));
 
             presenter.presentSuccessfulEndOfItemEntry(saleAwaitingPayment, offeredBy(saleAwaitingPayment));
+
+        } catch (SubcaseAlreadyPresented e) {
+            // the actor has been shown the refusal: nothing is left to present
+        } catch (Exception e) {
+            presenter.presentError(e);
+        }
+    }
+
+    @Override
+    public void managerAuthorizesOverride(String saleIdArg, String overrideCodeArg) {
+        try {
+
+            /*
+                Two actors, and a checkpoint for each. The session is the Cashier's: the
+                Manager comes to the register and does not sign in there. The subcase
+                answers for where the override is given: the user of the session is a
+                Cashier, on a sale of their own. A refusal is presented by the subcase.
+             */
+            Sale sale = continueSale.cashierContinuesSale(saleIdArg);
+
+            // the guard, as in cashierEntersItem: a sale which holds an override
+            // already, or whose item entry has ended, does not offer this step. It
+            // comes before the code is looked at.
+            Set<ProcessSaleOption> options = offeredBy(sale);
+            if (!options.contains(AUTHORIZE_OVERRIDE)) {
+                presenter.presentErrorIfOptionIsNotOffered(sale, AUTHORIZE_OVERRIDE, options);
+                return;
+            }
+
+            // actor: Manager, known by the override code and by nothing else. A code
+            // which is not accepted leaves the sale as it is stored, so with these
+            // options.
+            UserId managerId;
+            try {
+                managerId = securityOps.assertThatOverrideCodeIsOfManager(overrideCodeArg);
+            } catch (OverrideCodeNotAcceptedError e) {
+                presenter.presentErrorIfOverrideCodeIsNotAccepted(sale, options);
+                return;
+            }
+
+            // extension *a, step 1: Manager-authorized mode is a fact of the sale, stored
+            // with it. The next request brings the id of the sale and nothing else, and
+            // must find the override there.
+            Sale saleWithOverride = sale.grantOverride(managerId);
+
+            txOps.doInTransaction(() -> gatewayOps.saveSale(saleWithOverride));
+
+            // the options of the sale as it is now stored: it offers the operation the
+            // override authorizes, and no second override
+            presenter.presentSuccessfulAuthorizationOfOverride(saleWithOverride, offeredBy(saleWithOverride));
+
+        } catch (SubcaseAlreadyPresented e) {
+            // the actor has been shown the refusal: nothing is left to present
+        } catch (Exception e) {
+            presenter.presentError(e);
+        }
+    }
+
+    @Override
+    public void cashierEntersItemAtManualPrice(String saleIdArg, String descriptionArg, String priceArg,
+                                               String quantityArg) {
+        try {
+
+            // actor: Cashier, who continues with a sale of their own; a refusal is
+            // presented by the subcase
+            Sale sale = continueSale.cashierContinuesSale(saleIdArg);
+
+            /*
+                The guard, and here it is the whole rule of the override. A sale offers
+                this step only while it holds an override which is not spent: the
+                Cashier is not refused for lacking one, the step is not there. A request
+                which comes all the same (a page which still shows the form after the
+                override was spent, or no page at all) meets the outcome every missing
+                option has.
+             */
+            Set<ProcessSaleOption> options = offeredBy(sale);
+            if (!options.contains(ENTER_ITEM_AT_MANUAL_PRICE)) {
+                presenter.presentErrorIfOptionIsNotOffered(sale, ENTER_ITEM_AT_MANUAL_PRICE, options);
+                return;
+            }
+
+            // extension 3a-2b: no identifier, so a description for the receipt, the price
+            // on the tag and a quantity. A rejected entry leaves the sale as it is
+            // stored: the override is not spent, and the options are these.
+            String description;
+            Money unitPrice;
+            Quantity quantity;
+            try {
+                description = SaleLine.parseDescription(descriptionArg);
+                unitPrice = Money.parse(priceArg);
+                quantity = Quantity.parse(quantityArg);
+            } catch (InvalidDomainObjectError e) {
+                presenter.presentErrorIfManualPriceEntryIsMalformed(sale, descriptionArg, priceArg, quantityArg,
+                        options);
+                return;
+            }
+
+            // extension *a, steps 2 and 3: the one operation the override authorizes.
+            // The sale builds the line itself and names on it the Manager whose override
+            // it spends: this use case never handles who authorized the price.
+            Sale saleWithLine = sale.recordLineAtManualPrice(description, unitPrice, quantity);
+
+            // the line and the spent override are one write. If the sale was written
+            // since it was loaded (the same override used from two pages), the save
+            // fails and nothing of this entry is kept.
+            txOps.doInTransaction(() -> gatewayOps.saveSale(saleWithLine));
+
+            // back in Cashier-authorized mode: the sale offers a new override, and no
+            // longer this step
+            presenter.presentSuccessfulEntryOfItemAtManualPrice(saleWithLine, offeredBy(saleWithLine));
 
         } catch (SubcaseAlreadyPresented e) {
             // the actor has been shown the refusal: nothing is left to present
