@@ -37,22 +37,43 @@ public enum ProcessSaleOption {
     ENTER_ITEM,
 
     /**
+     * Larman's UC1, extension 3a-2b: Cashier enters an item which has no identifier, at
+     * the price on its tag. A Manager-mode operation: offered only while the sale holds
+     * an override which is not spent.
+     */
+    ENTER_ITEM_AT_MANUAL_PRICE,
+
+    /**
      * Larman's UC1, step 5: Cashier ends item entry, and the System presents the total
      * with taxes calculated. His system operation {@code endSale}.
      */
-    END_ITEM_ENTRY;
+    END_ITEM_ENTRY,
 
     /**
-     * The steps a sale offers its Cashier next: Larman's step ranges ("3-6a", "2-4a"),
-     * as one function of the stored state of the sale. It serves twice. Each outcome
-     * which presents a sale hands this set to the presenter, which renders one control
-     * per option; and each interaction on a sale checks its own option against this set
-     * before it does anything else. What a page offered and what the System accepts are
-     * then computed by the same function, from the same stored state.
+     * Larman's UC1, extension *a: Manager authorizes an override operation, at the
+     * register of the Cashier. The one option of a sale which is taken by another actor
+     * than its Cashier.
+     */
+    AUTHORIZE_OVERRIDE;
+
+    /**
+     * The steps a sale offers next: Larman's step ranges ("3-6a", "2-4a") and his modes
+     * ("Manager-authorized mode"), as one function of the stored state of the sale. It
+     * serves twice. Each outcome which presents a sale hands this set to the presenter,
+     * which renders one control per option; and each interaction on a sale checks its
+     * own option against this set before it does anything else. What a page offered and
+     * what the System accepts are then computed by the same function, from the same
+     * stored state.
      *
-     * <p>The function composes what the model says of itself and adds nothing to it yet.
-     * It is where an option will come to depend on more than the sale: on the actor, on
-     * a Manager's override, on the other sales of the Cashier.
+     * <p>The function composes what the model says of itself. The override of a Manager
+     * is stored with the sale, so it reaches this function as a predicate of the sale
+     * like the others. It is still where an option will come to depend on more than the
+     * sale: on the actor, on the other sales of the Cashier.
+     *
+     * <p>The override changes what is offered, not what is admitted: an item at a manual
+     * price is not a step the Cashier may try and be refused, it is a step which is not
+     * there until a Manager has authorized it. In his extensions 3a-2b and 4a Larman
+     * puts the override before the entry.
      *
      * <p>A sale which awaits payment offers nothing for now: no payment interaction
      * exists, and an option exists only once its interaction does.
@@ -62,8 +83,14 @@ public enum ProcessSaleOption {
         if (sale.acceptsItems()) {
             options.add(ENTER_ITEM);
         }
+        if (sale.acceptsItemsAtManualPrice()) {
+            options.add(ENTER_ITEM_AT_MANUAL_PRICE);
+        }
         if (sale.canEndItemEntry()) {
             options.add(END_ITEM_ENTRY);
+        }
+        if (sale.acceptsOverride()) {
+            options.add(AUTHORIZE_OVERRIDE);
         }
         return Collections.unmodifiableSet(options);
     }

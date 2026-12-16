@@ -47,4 +47,22 @@ public class ProcessSaleController {
         useCase.getObject().cashierEndsItemEntry(saleId);
     }
 
+    /*
+        The request is the Cashier's, as every request of this register: the Manager is
+        known to the use case by the code, which is handed over as it arrived.
+     */
+    @PostMapping("/sales/{saleId}/override")
+    public void managerAuthorizesOverride(@PathVariable String saleId,
+                                          @RequestParam(required = false) String overrideCode) {
+        useCase.getObject().managerAuthorizesOverride(saleId, overrideCode);
+    }
+
+    @PostMapping("/sales/{saleId}/lines/at-manual-price")
+    public void cashierEntersItemAtManualPrice(@PathVariable String saleId,
+                                               @RequestParam(required = false) String description,
+                                               @RequestParam(required = false) String price,
+                                               @RequestParam(required = false) String quantity) {
+        useCase.getObject().cashierEntersItemAtManualPrice(saleId, description, price, quantity);
+    }
+
 }

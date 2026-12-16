@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class SaleTest {
 
     static final UserId CASHIER = new UserId("cashier");
+    static final UserId MANAGER = new UserId("manager");
 
     @Test
     void saleCannotBeBuiltWithoutIdOrCashier() {
@@ -223,19 +224,197 @@ class SaleTest {
     }
 
     @Test
-    void lineCannotBeBuiltWithoutItemDescriptionPriceOrQuantity() {
+    void lineCannotBeBuiltWithoutDescriptionPriceOrQuantity() {
         ItemId itemId = new ItemId("1001");
         Money price = money("2.50");
         Quantity one = new Quantity(1);
 
-        assertThatThrownBy(() -> new SaleLine(null, "Tofu", price, one))
+        assertThatThrownBy(() -> new SaleLine(itemId, " ", price, one, null))
                 .isInstanceOf(InvalidDomainObjectError.class);
-        assertThatThrownBy(() -> new SaleLine(itemId, " ", price, one))
+        assertThatThrownBy(() -> new SaleLine(itemId, "Tofu", null, one, null))
                 .isInstanceOf(InvalidDomainObjectError.class);
-        assertThatThrownBy(() -> new SaleLine(itemId, "Tofu", null, one))
+        assertThatThrownBy(() -> new SaleLine(itemId, "Tofu", price, null, null))
                 .isInstanceOf(InvalidDomainObjectError.class);
-        assertThatThrownBy(() -> new SaleLine(itemId, "Tofu", price, null))
+        assertThatThrownBy(() -> new SaleLine(itemId, "x".repeat(SaleLine.MAX_DESCRIPTION_LENGTH + 1), price, one, null))
                 .isInstanceOf(InvalidDomainObjectError.class);
+    }
+
+    /*
+        Where the description and the price of a line came from: the item of the
+        catalog, the Manager who authorized the price, or both. Never neither.
+     */
+    @Test
+    void lineWithoutItemNamesTheManagerWhoAuthorizedItsPrice() {
+        ItemId itemId = new ItemId("1001");
+        Money price = money("2.50");
+        Quantity one = new Quantity(1);
+
+        assertThatThrownBy(() -> new SaleLine(null, "Mug", price, one, null))
+                .isInstanceOf(InvalidDomainObjectError.class);
+
+        assertThat(new SaleLine(null, "Mug", price, one, MANAGER).getItemId()).isNull();
+        assertThat(new SaleLine(itemId, "Tofu", price, one, null).getPriceAuthorizedBy()).isNull();
+        // an item of the catalog at a price a Manager authorized: no interaction makes
+        // one yet, and the line allows it
+        assertThat(new SaleLine(itemId, "Tofu", price, one, MANAGER).getPriceAuthorizedBy()).isEqualTo(MANAGER);
+    }
+
+    @Test
+    void descriptionIsReadFromWhatWasTyped() {
+        assertThat(SaleLine.parseDescription("  Mug, blue ")).isEqualTo("Mug, blue");
+        assertThat(SaleLine.parseDescription("x".repeat(SaleLine.MAX_DESCRIPTION_LENGTH)))
+                .hasSize(SaleLine.MAX_DESCRIPTION_LENGTH);
+
+        for (String text : new String[]{null, "", "   ", "x".repeat(SaleLine.MAX_DESCRIPTION_LENGTH + 1)}) {
+            assertThatThrownBy(() -> SaleLine.parseDescription(text))
+                    .as("description typed as <%s>", text)
+                    .isInstanceOf(InvalidDomainObjectError.class);
+        }
+    }
+
+    // the override of a Manager, and the item it authorizes
+
+    @Test
+    void saleHoldsNoOverrideUntilManagerAuthorizesOne() {
+        Sale sale = sale();
+
+        assertThat(sale.getOverrideGrantedBy()).isNull();
+        assertThat(sale.acceptsOverride()).isTrue();
+        assertThat(sale.acceptsItemsAtManualPrice()).isFalse();
+    }
+
+    @Test
+    void grantingOverrideGivesSaleWhichHoldsItAndLeavesTheSaleItWasGrantedOnUnchanged() {
+        SaleLine tofu = line("1001", "2.50", 2);
+        Sale loaded = Sale.builder().id(new SaleId("7K3QWD")).cashierId(CASHIER).version(4).build()
+                .recordLine(tofu);
+
+        Sale withOverride = loaded.grantOverride(MANAGER);
+
+        assertThat(withOverride.getOverrideGrantedBy()).isEqualTo(MANAGER);
+        assertThat(withOverride.acceptsItemsAtManualPrice()).isTrue();
+        // one override at a time
+        assertThat(withOverride.acceptsOverride()).isFalse();
+        // nothing else has changed: an item of the catalog is still entered as before
+        assertThat(withOverride.acceptsItems()).isTrue();
+        assertThat(withOverride.canEndItemEntry()).isTrue();
+        assertThat(withOverride).isEqualTo(loaded);
+        assertThat(withOverride.getLines()).containsExactly(tofu);
+        assertThat(withOverride.getVersion()).isEqualTo(4);
+
+        assertThat(loaded.getOverrideGrantedBy()).isNull();
+    }
+
+    @Test
+    void recordingLineAtManualPriceSpendsTheOverrideAndNamesItsManagerOnTheLine() {
+        SaleLine tofu = line("1001", "2.50", 2);
+        Sale withOverride = Sale.builder().id(new SaleId("7K3QWD")).cashierId(CASHIER).version(4).build()
+                .recordLine(tofu)
+                .grantOverride(MANAGER);
+
+        Sale withManualLine = withOverride.recordLineAtManualPrice("Mug, blue", money("4.50"), new Quantity(2));
+
+        assertThat(withManualLine.getLines()).containsExactly(tofu, SaleLine.builder()
+                .description("Mug, blue")
+                .unitPrice(money("4.50"))
+                .quantity(new Quantity(2))
+                .priceAuthorizedBy(MANAGER)
+                .build());
+        assertThat(withManualLine.total()).isEqualTo(money("14.00"));
+        // spent: the sale is back where a Manager can authorize another one
+        assertThat(withManualLine.getOverrideGrantedBy()).isNull();
+        assertThat(withManualLine.acceptsItemsAtManualPrice()).isFalse();
+        assertThat(withManualLine.acceptsOverride()).isTrue();
+        assertThat(withManualLine).isEqualTo(withOverride);
+        assertThat(withManualLine.getVersion()).isEqualTo(4);
+
+        assertThat(withOverride.getOverrideGrantedBy()).isEqualTo(MANAGER);
+        assertThat(withOverride.getLines()).containsExactly(tofu);
+    }
+
+    @Test
+    void priceOfZeroIsPriceForLineAtManualPrice() {
+        Sale withManualLine = sale().grantOverride(MANAGER)
+                .recordLineAtManualPrice("Free sample", Money.ZERO, new Quantity(1));
+
+        assertThat(withManualLine.getLines()).singleElement()
+                .satisfies(line -> assertThat(line.getUnitPrice()).isEqualTo(Money.ZERO));
+        assertThat(withManualLine.total()).isEqualTo(Money.ZERO);
+    }
+
+    // entering an item of the catalog is no Manager-mode operation
+    @Test
+    void lineOfCatalogItemRecordedOnSaleWhichHoldsOverrideLeavesTheOverrideUnspent() {
+        Sale withOverride = sale().grantOverride(MANAGER);
+
+        Sale withLine = withOverride.recordLine(line("1001", "2.50", 1));
+
+        assertThat(withLine.getOverrideGrantedBy()).isEqualTo(MANAGER);
+        assertThat(withLine.acceptsItemsAtManualPrice()).isTrue();
+    }
+
+    // what the override authorized can no longer be done
+    @Test
+    void overrideWhichWasNotSpentEndsWithItemEntry() {
+        Sale withOverride = sale().recordLine(line("1001", "2.50", 1)).grantOverride(MANAGER);
+
+        Sale awaitingPayment = withOverride.endItemEntry(money("0.20"));
+
+        assertThat(awaitingPayment.getOverrideGrantedBy()).isNull();
+        assertThat(awaitingPayment.acceptsOverride()).isFalse();
+        assertThat(awaitingPayment.acceptsItemsAtManualPrice()).isFalse();
+    }
+
+    @Test
+    void overrideIsHeldBySaleInItemEntryOnly() {
+        List<SaleLine> lines = List.of(line("1001", "2.50", 1));
+
+        assertThatThrownBy(() -> Sale.builder().id(new SaleId("7K3QWD")).cashierId(CASHIER).lines(lines)
+                .status(SaleStatus.AWAITING_PAYMENT).tax(money("0.20")).overrideGrantedBy(MANAGER).build())
+                .isInstanceOf(InvalidDomainObjectError.class);
+
+        // as the store hands over a sale which holds an override
+        Sale loaded = Sale.builder().id(new SaleId("7K3QWD")).cashierId(CASHIER).lines(lines)
+                .overrideGrantedBy(MANAGER).version(2).build();
+        assertThat(loaded.acceptsItemsAtManualPrice()).isTrue();
+    }
+
+    @Test
+    void overrideCannotBeGrantedTwiceNorOnceItemEntryHasEnded() {
+        Sale withOverride = sale().grantOverride(MANAGER);
+        Sale awaitingPayment = sale().recordLine(line("1001", "2.50", 1)).endItemEntry(money("0.20"));
+
+        assertThatThrownBy(() -> withOverride.grantOverride(MANAGER))
+                .isInstanceOf(InvalidStateTransitionError.class);
+        assertThatThrownBy(() -> awaitingPayment.grantOverride(MANAGER))
+                .isInstanceOf(InvalidStateTransitionError.class);
+    }
+
+    @Test
+    void lineAtManualPriceCannotBeRecordedWithoutOverrideNorTwiceOnOne() {
+        Sale spent = sale().grantOverride(MANAGER)
+                .recordLineAtManualPrice("Mug, blue", money("4.50"), new Quantity(1));
+
+        assertThatThrownBy(() -> sale().recordLineAtManualPrice("Mug, blue", money("4.50"), new Quantity(1)))
+                .isInstanceOf(InvalidStateTransitionError.class);
+        assertThatThrownBy(() -> spent.recordLineAtManualPrice("Mug, red", money("4.50"), new Quantity(1)))
+                .isInstanceOf(InvalidStateTransitionError.class);
+    }
+
+    /*
+        The transition which spends the override is the only door for a line whose price
+        a Manager authorized: a caller which builds such a line itself, naming a Manager
+        of its choice, is turned away, whatever the sale holds.
+     */
+    @Test
+    void lineWhichNamesManagerIsNotRecordedThroughTheDoorOfTheCatalogItems() {
+        SaleLine forged = SaleLine.builder().description("Mug, blue").unitPrice(money("0.01"))
+                .quantity(new Quantity(1)).priceAuthorizedBy(MANAGER).build();
+
+        assertThatThrownBy(() -> sale().recordLine(forged))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> sale().grantOverride(MANAGER).recordLine(forged))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

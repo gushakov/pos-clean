@@ -37,8 +37,8 @@ public class ProcessSalePresenter extends AbstractWebPresenter
 
     private static final String SALE_FRAGMENT = "checkout/sale :: sale";
 
-    // what the form of an item entry shows before the Cashier has typed anything
-    private static final String NO_ITEM_ID = "";
+    // what the forms of a sale show before the Cashier has typed anything
+    private static final String NOTHING_TYPED = "";
     private static final String QUANTITY_OF_ONE = "1";
 
     public ProcessSalePresenter(ViewRenderer renderer) {
@@ -124,6 +124,49 @@ public class ProcessSalePresenter extends AbstractWebPresenter
                 .build());
     }
 
+    /*
+        The sale again, now with the form of the operation the override authorizes. The
+        dialog the code was typed in is gone with the card it belonged to.
+     */
+    @Override
+    public void presentSuccessfulAuthorizationOfOverride(Sale sale, Set<ProcessSaleOption> options) {
+        render(SALE_FRAGMENT, saleModel(sale, options));
+    }
+
+    /*
+        The sale as it is, with the control to give a code again and the reason above it.
+        What was typed is not shown again, and was never handed over. The status says
+        that the code was understood and refused; it is no refusal page, since the
+        Cashier stays on the sale.
+     */
+    @Override
+    public void presentErrorIfOverrideCodeIsNotAccepted(Sale sale, Set<ProcessSaleOption> options) {
+        Map<String, Object> model = saleModel(sale, options);
+        model.put("overrideCodeNotAccepted", true);
+        render(FragmentsRendering.fragment(SALE_FRAGMENT, model)
+                .status(HttpStatus.FORBIDDEN)
+                .build());
+    }
+
+    @Override
+    public void presentSuccessfulEntryOfItemAtManualPrice(Sale sale, Set<ProcessSaleOption> options) {
+        render(SALE_FRAGMENT, saleModel(sale, options));
+    }
+
+    // as for a malformed entry of an item: the sale again, with what was typed
+    @Override
+    public void presentErrorIfManualPriceEntryIsMalformed(Sale sale, String description, String price,
+                                                          String quantity, Set<ProcessSaleOption> options) {
+        Map<String, Object> model = saleModel(sale, options);
+        model.put("descriptionInManualPriceForm", Objects.toString(description, ""));
+        model.put("priceInManualPriceForm", Objects.toString(price, ""));
+        model.put("quantityInManualPriceForm", Objects.toString(quantity, ""));
+        model.put("manualPriceEntryMalformed", true);
+        render(FragmentsRendering.fragment(SALE_FRAGMENT, model)
+                .status(HttpStatus.BAD_REQUEST)
+                .build());
+    }
+
     @Override
     public void presentErrorIfUserIsNotCashier() {
         renderRefusalPage("checkout/not-cashier", Map.of(), HttpStatus.FORBIDDEN);
@@ -161,7 +204,7 @@ public class ProcessSalePresenter extends AbstractWebPresenter
     }
 
     private Map<String, Object> saleModel(Sale sale, Set<ProcessSaleOption> options) {
-        return saleModel(sale, options, NO_ITEM_ID, QUANTITY_OF_ONE);
+        return saleModel(sale, options, NOTHING_TYPED, QUANTITY_OF_ONE);
     }
 
     private Map<String, Object> saleModel(Sale sale, Set<ProcessSaleOption> options,
@@ -171,6 +214,10 @@ public class ProcessSalePresenter extends AbstractWebPresenter
         model.put("options", names(options));
         model.put("itemIdInForm", itemIdInForm);
         model.put("quantityInForm", quantityInForm);
+        // the form of an item at a manual price, before the Cashier has typed anything
+        model.put("descriptionInManualPriceForm", NOTHING_TYPED);
+        model.put("priceInManualPriceForm", NOTHING_TYPED);
+        model.put("quantityInManualPriceForm", QUANTITY_OF_ONE);
         return model;
     }
 

@@ -56,6 +56,18 @@ public class Sale {
     Money tax;
 
     /**
+     * The Manager who has authorized an override on this sale which is not spent yet
+     * (Larman's UC1, extension *a: "Manager-authorized mode"). {@code null} when the sale
+     * holds no override, which is the ordinary case.
+     *
+     * <p>A sale holds one override at most. It is spent by the one operation it
+     * authorizes, which records the Manager where the operation leaves its trace: on the
+     * line whose price was authorized. An override which is not spent ends with item
+     * entry.
+     */
+    UserId overrideGrantedBy;
+
+    /**
      * Set by the store when the sale is loaded and checked by it when the sale is saved,
      * so that of two writes made from the same stored state only the first succeeds. It
      * means nothing to the model; {@code null} for a sale which was never saved.
@@ -64,12 +76,13 @@ public class Sale {
 
     @Builder
     public Sale(SaleId id, UserId cashierId, List<SaleLine> lines, SaleStatus status, Money tax,
-                Integer version) {
+                UserId overrideGrantedBy, Integer version) {
         this.id = notNull(id, "Sale id");
         this.cashierId = notNull(cashierId, "Cashier id");
         this.lines = copyOf(lines);
         this.status = status == null ? SaleStatus.ITEM_ENTRY : status;
         this.tax = tax;
+        this.overrideGrantedBy = overrideGrantedBy;
         this.version = version;
 
         if (this.status == SaleStatus.ITEM_ENTRY && tax != null) {
@@ -77,6 +90,9 @@ public class Sale {
         }
         if (this.status == SaleStatus.AWAITING_PAYMENT && tax == null) {
             throw new InvalidDomainObjectError("A sale which awaits payment has its tax");
+        }
+        if (this.status != SaleStatus.ITEM_ENTRY && overrideGrantedBy != null) {
+            throw new InvalidDomainObjectError("An override is held by a sale in item entry only");
         }
     }
 
@@ -99,6 +115,23 @@ public class Sale {
      */
     public boolean canEndItemEntry() {
         return status == SaleStatus.ITEM_ENTRY && !lines.isEmpty();
+    }
+
+    /**
+     * Whether a Manager can authorize an override: the sale is in item entry and holds
+     * none. One override authorizes one operation; a second one is given once the first
+     * is spent.
+     */
+    public boolean acceptsOverride() {
+        return status == SaleStatus.ITEM_ENTRY && overrideGrantedBy == null;
+    }
+
+    /**
+     * Whether an item can be entered at a price the Cashier types: the sale is in item
+     * entry and holds an override which is not spent.
+     */
+    public boolean acceptsItemsAtManualPrice() {
+        return status == SaleStatus.ITEM_ENTRY && overrideGrantedBy != null;
     }
 
     /*
@@ -129,20 +162,73 @@ public class Sale {
      */
     public Sale recordLine(SaleLine line) {
         Objects.requireNonNull(line);
+        // the only door for a line whose price a Manager authorized is the transition
+        // which spends the override: a caller cannot name the Manager itself
+        if (line.getPriceAuthorizedBy() != null) {
+            throw new IllegalArgumentException(
+                    "A line at an authorized price is recorded by spending the override of the sale");
+        }
         if (!acceptsItems()) {
             throw new InvalidStateTransitionError(
                     "Sale %s does not accept items: its status is %s".formatted(id.getValue(), status));
         }
-        List<SaleLine> linesWithNewOne = new ArrayList<>(lines);
-        linesWithNewOne.add(line);
-        return withLines(linesWithNewOne);
+        return withLines(linesWith(line));
+    }
+
+    /**
+     * Larman's UC1, extension *a, step 1: the System enters Manager-authorized mode.
+     *
+     * @param managerId the Manager who authorizes one override operation on this sale
+     * @return this sale holding the override
+     * @throws InvalidStateTransitionError if the sale does not accept an override: its
+     *                                     item entry has ended, or it holds one already
+     */
+    public Sale grantOverride(UserId managerId) {
+        Objects.requireNonNull(managerId);
+        if (!acceptsOverride()) {
+            throw new InvalidStateTransitionError(
+                    "Sale %s does not accept an override: its status is %s and it %s"
+                            .formatted(id.getValue(), status,
+                                    overrideGrantedBy == null ? "holds none" : "holds one already"));
+        }
+        return new Sale(id, cashierId, lines, status, tax, managerId, version);
+    }
+
+    /**
+     * Larman's UC1, extension 3a-2b: an item without an identifier is recorded at the
+     * price the Cashier entered. It is the one operation the override of the sale
+     * authorizes (extension *a, steps 2 and 3): the override is spent, and the line
+     * names the Manager who gave it.
+     *
+     * <p>The line is built here and not handed over: who authorized its price is read
+     * from the sale, the only place which knows.
+     *
+     * @return this sale with the line after those it already has, and without the override
+     * @throws InvalidStateTransitionError if the sale holds no override, or does not
+     *                                     accept items
+     */
+    public Sale recordLineAtManualPrice(String description, Money unitPrice, Quantity quantity) {
+        if (!acceptsItemsAtManualPrice()) {
+            throw new InvalidStateTransitionError(
+                    "Sale %s does not accept an item at a manual price: its status is %s and it holds %s"
+                            .formatted(id.getValue(), status,
+                                    overrideGrantedBy == null ? "no override" : "an override"));
+        }
+        SaleLine line = SaleLine.builder()
+                .description(description)
+                .unitPrice(unitPrice)
+                .quantity(quantity)
+                .priceAuthorizedBy(overrideGrantedBy)
+                .build();
+        return new Sale(id, cashierId, linesWith(line), status, tax, null, version);
     }
 
     /**
      * Larman's UC1, step 5: item entry is over and the taxes are calculated.
      *
      * @param tax the tax on this sale, as the tax calculator gave it
-     * @return this sale awaiting payment, with its tax
+     * @return this sale awaiting payment, with its tax. An override which was not spent
+     * ends here: what it authorized can no longer be done
      * @throws InvalidStateTransitionError if item entry cannot be ended on this sale
      */
     public Sale endItemEntry(Money tax) {
@@ -152,7 +238,7 @@ public class Sale {
                     "Item entry cannot be ended on sale %s: its status is %s and it has %d line(s)"
                             .formatted(id.getValue(), status, lines.size()));
         }
-        return new Sale(id, cashierId, lines, SaleStatus.AWAITING_PAYMENT, tax, version);
+        return new Sale(id, cashierId, lines, SaleStatus.AWAITING_PAYMENT, tax, null, version);
     }
 
     /**
@@ -177,6 +263,12 @@ public class Sale {
                     "Sale %s has no tax yet: its status is %s".formatted(id.getValue(), status));
         }
         return total().plus(tax);
+    }
+
+    private List<SaleLine> linesWith(SaleLine line) {
+        List<SaleLine> linesWithNewOne = new ArrayList<>(lines);
+        linesWithNewOne.add(line);
+        return linesWithNewOne;
     }
 
     // a sale which is built without lines has none

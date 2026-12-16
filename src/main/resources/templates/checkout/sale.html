@@ -23,9 +23,17 @@
             </tr>
             </thead>
             <tbody>
+            <!-- A line entered without an identifier has no item; a line whose price a
+                 Manager authorized says so, and who. Both are facts of the line. -->
             <tr th:each="line : ${sale.lines}">
-                <td th:text="${line.itemId.value}">1001</td>
-                <td th:text="${line.description}">Tofu, 400 g</td>
+                <td th:if="${line.itemId != null}" th:text="${line.itemId.value}">1001</td>
+                <td th:if="${line.itemId == null}" class="text-body-secondary">no identifier</td>
+                <td>
+                    <span th:text="${line.description}">Tofu, 400 g</span>
+                    <span th:if="${line.priceAuthorizedBy != null}" class="badge text-bg-warning ms-2">
+                        manual price, authorized by <span th:text="${line.priceAuthorizedBy.value}">manager</span>
+                    </span>
+                </td>
                 <td class="text-end" th:text="${line.unitPrice.amount}">2.50</td>
                 <td class="text-end" th:text="${line.quantity.value}">2</td>
                 <td class="text-end" th:text="${line.total().amount}">5.00</td>
@@ -68,8 +76,52 @@
             Enter an item identifier and a quantity of 1 or more. Nothing was added to the sale.
         </div>
 
+        <div th:if="${overrideCodeNotAccepted}" class="alert alert-warning" role="alert">
+            The override code was not accepted. Nothing was authorized.
+        </div>
+        <div th:if="${manualPriceEntryMalformed}" class="alert alert-warning" role="alert">
+            Enter a description, a price such as 4.50 and a quantity of 1 or more. Nothing was added to the sale.
+        </div>
+
+        <!-- Manager-authorized mode: the sale holds an override, and offers the one
+             operation it authorizes. The form is here because the option is, and for no
+             other reason. -->
+        <div th:if="${options.contains('ENTER_ITEM_AT_MANUAL_PRICE')}"
+             class="border border-warning rounded p-3 mb-3">
+            <p class="mb-2">
+                <strong>Override authorized by
+                    <span th:text="${sale.overrideGrantedBy?.value}">manager</span>.</strong>
+                One item without an identifier can be entered at the price on its tag.
+            </p>
+            <form hx:post="@{/sales/{saleId}/lines/at-manual-price(saleId=${sale.id.value})}"
+                  hx-target="#register" hx-swap="innerHTML"
+                  class="row g-2 align-items-end" autocomplete="off">
+                <div class="col-sm-5">
+                    <label for="manualPriceDescription" class="form-label">Description</label>
+                    <input type="text" id="manualPriceDescription" name="description"
+                           class="form-control form-control-lg"
+                           th:value="${descriptionInManualPriceForm}" autofocus>
+                </div>
+                <div class="col-sm-2">
+                    <label for="manualPrice" class="form-label">Price</label>
+                    <input type="text" id="manualPrice" name="price" class="form-control form-control-lg"
+                           inputmode="decimal" th:value="${priceInManualPriceForm}">
+                </div>
+                <div class="col-sm-2">
+                    <label for="manualPriceQuantity" class="form-label">Quantity</label>
+                    <input type="text" id="manualPriceQuantity" name="quantity"
+                           class="form-control form-control-lg"
+                           inputmode="numeric" th:value="${quantityInManualPriceForm}">
+                </div>
+                <div class="col-sm-3">
+                    <button type="submit" class="btn btn-warning btn-lg w-100">Enter at manual price</button>
+                </div>
+            </form>
+        </div>
+
         <!-- The inputs carry no rule of their own (no "required", no "min"): what makes
-             an entry acceptable is decided on the server, and said there. -->
+             an entry acceptable is decided on the server, and said there. The field has
+             the focus unless the form above is there to take it. -->
         <form th:if="${options.contains('ENTER_ITEM')}"
               hx:post="@{/sales/{saleId}/lines(saleId=${sale.id.value})}"
               hx-target="#register" hx-swap="innerHTML"
@@ -77,7 +129,8 @@
             <div class="col-sm-5">
                 <label for="itemId" class="form-label">Item identifier</label>
                 <input type="text" id="itemId" name="itemId" class="form-control form-control-lg"
-                       th:value="${itemIdInForm}" autofocus>
+                       th:value="${itemIdInForm}"
+                       th:autofocus="${!options.contains('ENTER_ITEM_AT_MANUAL_PRICE')}">
             </div>
             <div class="col-sm-3">
                 <label for="quantity" class="form-label">Quantity</label>
@@ -95,6 +148,36 @@
                     hx:post="@{/sales/{saleId}/end-of-item-entry(saleId=${sale.id.value})}"
                     hx-target="#register" hx-swap="innerHTML"
                     class="btn btn-outline-primary btn-lg">End item entry</button>
+        </div>
+
+        <!-- Larman's extension *a: a Manager authorizes an override at this register,
+             with a code. The dialog is the control of that option. Opening it asks the
+             server nothing: the button names the dialog and the command, in HTML, and no
+             script is involved. The System first hears of the override when the code is
+             posted. Every answer replaces this card, and the dialog with it. -->
+        <div th:if="${options.contains('AUTHORIZE_OVERRIDE')}" class="mt-3">
+            <button type="button" class="btn btn-outline-secondary"
+                    commandfor="override-dialog" command="show-modal">Manager override</button>
+
+            <dialog id="override-dialog" class="border-0 rounded-3 shadow p-4">
+                <form hx:post="@{/sales/{saleId}/override(saleId=${sale.id.value})}"
+                      hx-target="#register" hx-swap="innerHTML" autocomplete="off">
+                    <h3 class="h5">Manager override</h3>
+                    <p class="text-body-secondary">
+                        A manager authorizes the entry of one item at a manual price.
+                    </p>
+                    <!-- The hint asks the browser not to offer to keep the code: it is
+                         typed by another person than the one signed in. -->
+                    <label for="overrideCode" class="form-label">Override code</label>
+                    <input type="password" id="overrideCode" name="overrideCode"
+                           class="form-control form-control-lg" autocomplete="one-time-code" autofocus>
+                    <div class="mt-3 d-flex justify-content-end gap-2">
+                        <button type="button" class="btn btn-outline-secondary"
+                                commandfor="override-dialog" command="close">Cancel</button>
+                        <button type="submit" class="btn btn-primary">Authorize</button>
+                    </div>
+                </form>
+            </dialog>
         </div>
     </div>
 </section>

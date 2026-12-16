@@ -29,6 +29,9 @@ public class SaleDbEntity {
     // null as long as the sale is in item entry
     BigDecimal tax;
 
+    // the user name of the Manager whose override is not spent; null when there is none
+    String overrideGrantedBy;
+
     /*
         Null for a sale which was never saved: that is how save() tells an insert from an
         update, the id being assigned in both cases. An update names the version it was

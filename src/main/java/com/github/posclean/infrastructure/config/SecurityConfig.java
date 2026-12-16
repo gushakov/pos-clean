@@ -1,6 +1,7 @@
 package com.github.posclean.infrastructure.config;
 
 import com.github.posclean.core.port.security.SecurityOperationsOutputPort;
+import com.github.posclean.infrastructure.adapter.security.ManagerOverrideCodes;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.Customizer;
@@ -11,10 +12,15 @@ import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
 
+import java.util.Map;
+
 @Configuration
 public class SecurityConfig {
 
     static final String ROLE_MANAGER = "MANAGER";
+
+    static final String MANAGER_USERNAME = "manager";
+    static final String MANAGER_OVERRIDE_CODE = "4711";
 
     /**
      * The welcome page and the static assets it needs are open to everyone; anything
@@ -55,11 +61,21 @@ public class SecurityConfig {
                 .password("{noop}cashier2")
                 .roles(SecurityOperationsOutputPort.ROLE_CASHIER)
                 .build();
-        UserDetails manager = User.withUsername("manager")
+        UserDetails manager = User.withUsername(MANAGER_USERNAME)
                 .password("{noop}manager")
                 .roles(ROLE_MANAGER)
                 .build();
         return new InMemoryUserDetailsManager(cashier, secondCashier, manager);
+    }
+
+    /**
+     * The code with which the Manager authorizes an override at the register of a
+     * Cashier, without signing in there. Like the passwords above, it is the code of a
+     * demo and not a secret.
+     */
+    @Bean
+    public ManagerOverrideCodes managerOverrideCodes() {
+        return new ManagerOverrideCodes(Map.of(MANAGER_OVERRIDE_CODE, MANAGER_USERNAME));
     }
 
 }

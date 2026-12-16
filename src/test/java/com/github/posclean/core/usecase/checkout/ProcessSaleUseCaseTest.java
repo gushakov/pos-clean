@@ -11,6 +11,7 @@ import com.github.posclean.core.port.ids.IdsOperationsOutputPort;
 import com.github.posclean.core.port.persistence.PersistenceGatewayOutputPort;
 import com.github.posclean.core.port.persistence.PersistenceOperationsError;
 import com.github.posclean.core.port.security.InsufficientPrivilegesError;
+import com.github.posclean.core.port.security.OverrideCodeNotAcceptedError;
 import com.github.posclean.core.port.security.SecurityOperationsOutputPort;
 import com.github.posclean.core.port.tax.TaxOperationsOutputPort;
 import com.github.posclean.core.port.transaction.TransactionOperationsError;
@@ -43,6 +44,7 @@ import static org.mockito.Mockito.*;
 class ProcessSaleUseCaseTest {
 
     static final UserId CASHIER = new UserId("cashier");
+    static final UserId MANAGER = new UserId("manager");
     static final SaleId SALE_ID = new SaleId("7K3QWD");
     static final ItemId TOFU_ID = new ItemId("1001");
     static final CatalogItem TOFU = new CatalogItem(TOFU_ID, "Tofu, 400 g", money("2.50"));
@@ -146,10 +148,10 @@ class ProcessSaleUseCaseTest {
         assertThat(saved.getVersion()).isNull();
 
         // the write commits before the outcome is presented, and the started sale
-        // offers the entry of an item
+        // offers the entry of an item, and to a Manager the override
         InOrder order = inOrder(txOps, presenter);
         order.verify(txOps).doInTransaction(any(Runnable.class));
-        order.verify(presenter).presentSuccessfulStartOfNewSale(saved, Set.of(ENTER_ITEM));
+        order.verify(presenter).presentSuccessfulStartOfNewSale(saved, Set.of(ENTER_ITEM, AUTHORIZE_OVERRIDE));
         verifyNoMoreInteractions(presenter);
     }
 
@@ -199,7 +201,7 @@ class ProcessSaleUseCaseTest {
 
         useCase.cashierRequestsRecovery("7K3QWD");
 
-        verify(presenter).presentSuccessfulRecovery(sale, Set.of(ENTER_ITEM));
+        verify(presenter).presentSuccessfulRecovery(sale, Set.of(ENTER_ITEM, AUTHORIZE_OVERRIDE));
         verifyNoMoreInteractions(presenter);
     }
 
@@ -251,7 +253,7 @@ class ProcessSaleUseCaseTest {
         order.verify(continueSale).cashierContinuesSale("7K3QWD");
         order.verify(txOps).doInTransaction(any(Runnable.class));
         // with its first line the sale also offers the end of item entry
-        order.verify(presenter).presentSuccessfulEntryOfItem(saved, Set.of(ENTER_ITEM, END_ITEM_ENTRY));
+        order.verify(presenter).presentSuccessfulEntryOfItem(saved, Set.of(ENTER_ITEM, END_ITEM_ENTRY, AUTHORIZE_OVERRIDE));
         verifyNoMoreInteractions(presenter);
     }
 
@@ -315,7 +317,7 @@ class ProcessSaleUseCaseTest {
         useCase.cashierEntersItem("7K3QWD", itemIdArg, quantityArg);
 
         // the Cashier stays on the sale, with what was typed and the same step to take
-        verify(presenter).presentErrorIfItemEntryIsMalformed(sale, itemIdArg, quantityArg, Set.of(ENTER_ITEM));
+        verify(presenter).presentErrorIfItemEntryIsMalformed(sale, itemIdArg, quantityArg, Set.of(ENTER_ITEM, AUTHORIZE_OVERRIDE));
         verifyNoMoreInteractions(presenter);
         verifyNoInteractions(catalogOps, txOps);
         verify(gatewayOps, never()).saveSale(any(Sale.class));
@@ -331,7 +333,7 @@ class ProcessSaleUseCaseTest {
         useCase.cashierEntersItem("7K3QWD", "9999", "2");
 
         // extension 3a: the entry is rejected, the sale is presented as it is stored
-        verify(presenter).presentErrorIfItemIsNotFound(sale, unknown, new Quantity(2), Set.of(ENTER_ITEM));
+        verify(presenter).presentErrorIfItemIsNotFound(sale, unknown, new Quantity(2), Set.of(ENTER_ITEM, AUTHORIZE_OVERRIDE));
         verifyNoMoreInteractions(presenter);
         verifyNoInteractions(txOps);
         verify(gatewayOps, never()).saveSale(any(Sale.class));
@@ -461,7 +463,7 @@ class ProcessSaleUseCaseTest {
 
         useCase.cashierEndsItemEntry("7K3QWD");
 
-        verify(presenter).presentErrorIfOptionIsNotOffered(sale, END_ITEM_ENTRY, Set.of(ENTER_ITEM));
+        verify(presenter).presentErrorIfOptionIsNotOffered(sale, END_ITEM_ENTRY, Set.of(ENTER_ITEM, AUTHORIZE_OVERRIDE));
         verifyNoMoreInteractions(presenter);
         verifyNoInteractions(taxOps, txOps, gatewayOps);
     }
@@ -557,6 +559,328 @@ class ProcessSaleUseCaseTest {
         doThrow(fault).when(txOps).doInTransaction(any(Runnable.class));
 
         useCase.cashierEndsItemEntry("7K3QWD");
+
+        verify(presenter).presentError(fault);
+        verifyNoMoreInteractions(presenter);
+    }
+
+    // managerAuthorizesOverride
+
+    @Test
+    void managerAuthorizesOverride_storesTheOverrideOfTheManagerThenPresentsTheSaleInManagerMode() {
+        Sale sale = saleWithTofu();
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(sale);
+        when(securityOps.assertThatOverrideCodeIsOfManager("4711")).thenReturn(MANAGER);
+
+        useCase.managerAuthorizesOverride("7K3QWD", "4711");
+
+        Sale saved = savedSale();
+        assertThat(saved).isEqualTo(sale);
+        // saved in the state it was loaded in: the store checks that nothing was written since
+        assertThat(saved.getVersion()).isEqualTo(sale.getVersion());
+        assertThat(saved.getOverrideGrantedBy()).isEqualTo(MANAGER);
+        assertThat(saved.getLines()).isEqualTo(sale.getLines());
+
+        // two checkpoints, in this order: the Cashier's register, then the Manager's
+        // code; the write commits before the outcome is presented
+        InOrder order = inOrder(continueSale, securityOps, txOps, presenter);
+        order.verify(continueSale).cashierContinuesSale("7K3QWD");
+        order.verify(securityOps).assertThatOverrideCodeIsOfManager("4711");
+        order.verify(txOps).doInTransaction(any(Runnable.class));
+        // the sale now offers the item at a manual price, and no second override
+        order.verify(presenter).presentSuccessfulAuthorizationOfOverride(saved,
+                Set.of(ENTER_ITEM, ENTER_ITEM_AT_MANUAL_PRICE, END_ITEM_ENTRY));
+        verifyNoMoreInteractions(presenter);
+    }
+
+    @ParameterizedTest
+    @CsvSource(nullValues = "<missing>", value = {"0000", "''", "<missing>"})
+    void managerAuthorizesOverride_codeOfNoManager_presentsTheSaleAsItIsAndSavesNothing(String overrideCodeArg) {
+        Sale sale = saleOf(CASHIER);
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(sale);
+        when(securityOps.assertThatOverrideCodeIsOfManager(overrideCodeArg))
+                .thenThrow(new OverrideCodeNotAcceptedError());
+
+        useCase.managerAuthorizesOverride("7K3QWD", overrideCodeArg);
+
+        // the sale holds no override, so it still offers one; the code is not presented
+        verify(presenter).presentErrorIfOverrideCodeIsNotAccepted(sale, Set.of(ENTER_ITEM, AUTHORIZE_OVERRIDE));
+        verifyNoMoreInteractions(presenter);
+        verifyNoInteractions(txOps, gatewayOps);
+    }
+
+    // one override at a time: the guard comes before the code is looked at
+    @Test
+    void managerAuthorizesOverride_saleHoldsOverrideAlready_presentsTheSaleAsItIsAndChecksNoCode() {
+        Sale withOverride = saleOf(CASHIER).grantOverride(MANAGER);
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(withOverride);
+
+        useCase.managerAuthorizesOverride("7K3QWD", "4711");
+
+        verify(presenter).presentErrorIfOptionIsNotOffered(withOverride, AUTHORIZE_OVERRIDE,
+                Set.of(ENTER_ITEM, ENTER_ITEM_AT_MANUAL_PRICE));
+        verifyNoMoreInteractions(presenter);
+        verifyNoInteractions(securityOps, txOps, gatewayOps);
+    }
+
+    @Test
+    void managerAuthorizesOverride_itemEntryHasEnded_presentsTheSaleAsItIsAndChecksNoCode() {
+        Sale awaitingPayment = saleAwaitingPayment();
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(awaitingPayment);
+
+        useCase.managerAuthorizesOverride("7K3QWD", "4711");
+
+        verify(presenter).presentErrorIfOptionIsNotOffered(awaitingPayment, AUTHORIZE_OVERRIDE, Set.of());
+        verifyNoMoreInteractions(presenter);
+        verifyNoInteractions(securityOps, txOps, gatewayOps);
+    }
+
+    /*
+        The session is not a Cashier's, or the sale is another Cashier's: the subcase has
+        presented, and the code is not even looked at. A Manager who is signed in
+        themselves is refused like anyone who is no Cashier: the override is given at the
+        register of a Cashier.
+     */
+    @Test
+    void managerAuthorizesOverride_subcaseHasPresentedRefusal_presentsNothingMoreAndChecksNoCode() {
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenThrow(new SubcaseAlreadyPresented());
+
+        useCase.managerAuthorizesOverride("7K3QWD", "4711");
+
+        verifyNoInteractions(presenter, securityOps, gatewayOps, txOps);
+    }
+
+    @Test
+    void managerAuthorizesOverride_subcaseFails_presentsOnlyTheError() {
+        PersistenceOperationsError fault = new PersistenceOperationsError("store is down", null);
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenThrow(fault);
+
+        useCase.managerAuthorizesOverride("7K3QWD", "4711");
+
+        verify(presenter).presentError(fault);
+        verifyNoMoreInteractions(presenter);
+        verifyNoInteractions(securityOps, txOps);
+    }
+
+    // two overrides given from two pages which both showed the sale without one
+    @Test
+    void managerAuthorizesOverride_saleWasWrittenSinceItWasLoaded_presentsOnlyTheConflictAsError() {
+        OptimisticLockingError conflict = new OptimisticLockingError("written by another save", null);
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(saleOf(CASHIER));
+        when(securityOps.assertThatOverrideCodeIsOfManager("4711")).thenReturn(MANAGER);
+        doThrow(conflict).when(gatewayOps).saveSale(any(Sale.class));
+
+        useCase.managerAuthorizesOverride("7K3QWD", "4711");
+
+        verify(presenter).presentError(conflict);
+        verifyNoMoreInteractions(presenter);
+    }
+
+    @Test
+    void managerAuthorizesOverride_faultInsideTransaction_presentsOnlyTheError() {
+        PersistenceOperationsError fault = new PersistenceOperationsError("cannot save", null);
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(saleOf(CASHIER));
+        when(securityOps.assertThatOverrideCodeIsOfManager("4711")).thenReturn(MANAGER);
+        doThrow(fault).when(gatewayOps).saveSale(any(Sale.class));
+
+        useCase.managerAuthorizesOverride("7K3QWD", "4711");
+
+        verify(presenter).presentError(fault);
+        verifyNoMoreInteractions(presenter);
+    }
+
+    @Test
+    void managerAuthorizesOverride_transactionDoesNotCommit_presentsOnlyTheError() {
+        TransactionOperationsError fault = new TransactionOperationsError("cannot commit", null);
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(saleOf(CASHIER));
+        when(securityOps.assertThatOverrideCodeIsOfManager("4711")).thenReturn(MANAGER);
+        doThrow(fault).when(txOps).doInTransaction(any(Runnable.class));
+
+        useCase.managerAuthorizesOverride("7K3QWD", "4711");
+
+        verify(presenter).presentError(fault);
+        verifyNoMoreInteractions(presenter);
+    }
+
+    // cashierEntersItemAtManualPrice
+
+    @Test
+    void cashierEntersItemAtManualPrice_recordsLineWhichNamesTheManagerSpendsTheOverrideThenPresentsTheSale() {
+        Sale sale = saleOf(CASHIER).grantOverride(MANAGER);
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(sale);
+
+        useCase.cashierEntersItemAtManualPrice("7K3QWD", " Mug, blue ", "4.5", "2");
+
+        Sale saved = savedSale();
+        assertThat(saved).isEqualTo(sale);
+        // saved in the state it was loaded in: the store checks that nothing was written since
+        assertThat(saved.getVersion()).isEqualTo(sale.getVersion());
+        // no item, and the Manager whose override the sale held: nothing in the request
+        // named them
+        assertThat(saved.getLines()).containsExactly(SaleLine.builder()
+                .description("Mug, blue")
+                .unitPrice(money("4.50"))
+                .quantity(new Quantity(2))
+                .priceAuthorizedBy(MANAGER)
+                .build());
+        assertThat(saved.total()).isEqualTo(money("9.00"));
+        // the line and the spent override are one write
+        assertThat(saved.getOverrideGrantedBy()).isNull();
+
+        InOrder order = inOrder(continueSale, txOps, presenter);
+        order.verify(continueSale).cashierContinuesSale("7K3QWD");
+        order.verify(txOps).doInTransaction(any(Runnable.class));
+        // back in Cashier-authorized mode: a new override is offered, this step is not
+        order.verify(presenter).presentSuccessfulEntryOfItemAtManualPrice(saved,
+                Set.of(ENTER_ITEM, END_ITEM_ENTRY, AUTHORIZE_OVERRIDE));
+        verifyNoMoreInteractions(presenter);
+        // nothing is asked of the catalog, and no code is checked: the override is there
+        verifyNoInteractions(catalogOps, securityOps);
+    }
+
+    @Test
+    void cashierEntersItemAtManualPrice_priceOfZero_isRecorded() {
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(saleOf(CASHIER).grantOverride(MANAGER));
+
+        useCase.cashierEntersItemAtManualPrice("7K3QWD", "Free sample", "0.00", "1");
+
+        assertThat(savedSale().getLines()).singleElement()
+                .satisfies(line -> assertThat(line.getUnitPrice()).isEqualTo(Money.ZERO));
+    }
+
+    /*
+        The whole rule of the override: without one the step is not offered. The Cashier
+        is not told "an override is required"; the sale is presented as it is, with the
+        option to have a Manager authorize one.
+     */
+    @Test
+    void cashierEntersItemAtManualPrice_saleHoldsNoOverride_presentsTheSaleAsItIsAndSavesNothing() {
+        Sale sale = saleOf(CASHIER);
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(sale);
+
+        useCase.cashierEntersItemAtManualPrice("7K3QWD", "Mug, blue", "4.50", "1");
+
+        verify(presenter).presentErrorIfOptionIsNotOffered(sale, ENTER_ITEM_AT_MANUAL_PRICE,
+                Set.of(ENTER_ITEM, AUTHORIZE_OVERRIDE));
+        verifyNoMoreInteractions(presenter);
+        verifyNoInteractions(txOps, gatewayOps);
+    }
+
+    // one override, one item: the form of a page which still shows it is refused
+    @Test
+    void cashierEntersItemAtManualPrice_overrideIsSpentAlready_presentsTheSaleAsItIsAndSavesNothing() {
+        Sale spent = saleOf(CASHIER).grantOverride(MANAGER)
+                .recordLineAtManualPrice("Mug, blue", money("4.50"), new Quantity(1));
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(spent);
+
+        useCase.cashierEntersItemAtManualPrice("7K3QWD", "Mug, red", "4.50", "1");
+
+        verify(presenter).presentErrorIfOptionIsNotOffered(spent, ENTER_ITEM_AT_MANUAL_PRICE,
+                Set.of(ENTER_ITEM, END_ITEM_ENTRY, AUTHORIZE_OVERRIDE));
+        verifyNoMoreInteractions(presenter);
+        verifyNoInteractions(txOps, gatewayOps);
+    }
+
+    // availability before admissibility: what was typed is not even read
+    @Test
+    void cashierEntersItemAtManualPrice_saleHoldsNoOverride_isNotPresentedAsMalformedEntry() {
+        Sale sale = saleOf(CASHIER);
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(sale);
+
+        useCase.cashierEntersItemAtManualPrice("7K3QWD", " ", "free", "none");
+
+        verify(presenter).presentErrorIfOptionIsNotOffered(sale, ENTER_ITEM_AT_MANUAL_PRICE,
+                Set.of(ENTER_ITEM, AUTHORIZE_OVERRIDE));
+        verifyNoMoreInteractions(presenter);
+    }
+
+    @ParameterizedTest
+    @CsvSource(nullValues = "<missing>", value = {
+            "<missing>, 4.50, 1",
+            "'', 4.50, 1",
+            "'  ', 4.50, 1",
+            "Mug, <missing>, 1",
+            "Mug, '', 1",
+            "Mug, -1, 1",
+            "Mug, 4.505, 1",
+            "'Mug', '4,50', 1",
+            "Mug, cheap, 1",
+            "Mug, 4.50, <missing>",
+            "Mug, 4.50, 0",
+            "Mug, 4.50, 1.5"})
+    void cashierEntersItemAtManualPrice_whatIsNoDescriptionWithPriceAndQuantity_presentsMalformedEntryAndKeepsTheOverride(
+            String descriptionArg, String priceArg, String quantityArg) {
+        Sale sale = saleOf(CASHIER).grantOverride(MANAGER);
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(sale);
+
+        useCase.cashierEntersItemAtManualPrice("7K3QWD", descriptionArg, priceArg, quantityArg);
+
+        // the Cashier stays on the sale, with what was typed and the same step to take:
+        // nothing is saved, so the override is not spent
+        verify(presenter).presentErrorIfManualPriceEntryIsMalformed(sale, descriptionArg, priceArg, quantityArg,
+                Set.of(ENTER_ITEM, ENTER_ITEM_AT_MANUAL_PRICE));
+        verifyNoMoreInteractions(presenter);
+        verifyNoInteractions(txOps);
+        verify(gatewayOps, never()).saveSale(any(Sale.class));
+    }
+
+    @Test
+    void cashierEntersItemAtManualPrice_subcaseHasPresentedRefusal_presentsNothingMoreAndSavesNothing() {
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenThrow(new SubcaseAlreadyPresented());
+
+        useCase.cashierEntersItemAtManualPrice("7K3QWD", "Mug, blue", "4.50", "1");
+
+        verifyNoInteractions(presenter, gatewayOps, txOps);
+    }
+
+    @Test
+    void cashierEntersItemAtManualPrice_subcaseFails_presentsOnlyTheError() {
+        PersistenceOperationsError fault = new PersistenceOperationsError("store is down", null);
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenThrow(fault);
+
+        useCase.cashierEntersItemAtManualPrice("7K3QWD", "Mug, blue", "4.50", "1");
+
+        verify(presenter).presentError(fault);
+        verifyNoMoreInteractions(presenter);
+        verifyNoInteractions(txOps);
+    }
+
+    /*
+        The same override used from two pages: the second save is refused by the version
+        check, so one override never makes two lines. As for an item entry, the conflict
+        is no outcome this interaction names.
+     */
+    @Test
+    void cashierEntersItemAtManualPrice_saleWasWrittenSinceItWasLoaded_presentsOnlyTheConflictAsError() {
+        OptimisticLockingError conflict = new OptimisticLockingError("written by another save", null);
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(saleOf(CASHIER).grantOverride(MANAGER));
+        doThrow(conflict).when(gatewayOps).saveSale(any(Sale.class));
+
+        useCase.cashierEntersItemAtManualPrice("7K3QWD", "Mug, blue", "4.50", "1");
+
+        verify(presenter).presentError(conflict);
+        verifyNoMoreInteractions(presenter);
+    }
+
+    @Test
+    void cashierEntersItemAtManualPrice_faultInsideTransaction_presentsOnlyTheError() {
+        PersistenceOperationsError fault = new PersistenceOperationsError("cannot save", null);
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(saleOf(CASHIER).grantOverride(MANAGER));
+        doThrow(fault).when(gatewayOps).saveSale(any(Sale.class));
+
+        useCase.cashierEntersItemAtManualPrice("7K3QWD", "Mug, blue", "4.50", "1");
+
+        verify(presenter).presentError(fault);
+        verifyNoMoreInteractions(presenter);
+    }
+
+    @Test
+    void cashierEntersItemAtManualPrice_transactionDoesNotCommit_presentsOnlyTheError() {
+        TransactionOperationsError fault = new TransactionOperationsError("cannot commit", null);
+        when(continueSale.cashierContinuesSale("7K3QWD")).thenReturn(saleOf(CASHIER).grantOverride(MANAGER));
+        doThrow(fault).when(txOps).doInTransaction(any(Runnable.class));
+
+        useCase.cashierEntersItemAtManualPrice("7K3QWD", "Mug, blue", "4.50", "1");
 
         verify(presenter).presentError(fault);
         verifyNoMoreInteractions(presenter);

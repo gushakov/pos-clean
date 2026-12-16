@@ -29,6 +29,7 @@ class PostgresPersistenceAdapterIT extends AbstractPostgresIT {
 
     static final UserId CASHIER = new UserId("cashier-of-gateway-it");
     static final UserId OTHER_CASHIER = new UserId("other-cashier-of-gateway-it");
+    static final UserId MANAGER = new UserId("manager-of-gateway-it");
 
     static final SaleLine TOFU_TWICE = line("1001", "Tofu, 400 g", "2.50", 2);
     static final SaleLine APPLES = line("1005", "Apples, 1 kg", "2.99", 1);
@@ -214,6 +215,73 @@ class PostgresPersistenceAdapterIT extends AbstractPostgresIT {
         assertThat(found.getStatus()).isEqualTo(SaleStatus.ITEM_ENTRY);
         assertThat(found.getTax()).isNull();
         assertThat(found.getLines()).containsExactly(TOFU_TWICE, APPLES);
+    }
+
+    // the override of a Manager, and the line it authorizes
+
+    @Test
+    void savedSaleIsLoadedWithoutOverride() {
+        Sale sale = newSaleOf(CASHIER);
+        gatewayOps.saveSale(sale);
+
+        assertThat(load(sale.getId()).getOverrideGrantedBy()).isNull();
+    }
+
+    @Test
+    void overrideIsSavedWithTheSaleAndLoadedWithTheManagerWhoGaveIt() {
+        Sale sale = newSaleOf(CASHIER);
+        gatewayOps.saveSale(sale);
+
+        gatewayOps.saveSale(load(sale.getId()).recordLine(TOFU_TWICE).grantOverride(MANAGER));
+
+        Sale found = load(sale.getId());
+        assertThat(found.getOverrideGrantedBy()).isEqualTo(MANAGER);
+        assertThat(found.acceptsItemsAtManualPrice()).isTrue();
+        assertThat(found.getLines()).containsExactly(TOFU_TWICE);
+    }
+
+    @Test
+    void lineAtManualPriceIsSavedWithoutItemAndWithItsManagerAndTheOverrideIsGoneWithTheSameSave() {
+        Sale sale = newSaleOf(CASHIER);
+        gatewayOps.saveSale(sale);
+        gatewayOps.saveSale(load(sale.getId()).recordLine(TOFU_TWICE).grantOverride(MANAGER));
+
+        gatewayOps.saveSale(load(sale.getId())
+                .recordLineAtManualPrice("Mug, blue", money("4.50"), new Quantity(2)));
+
+        Sale found = load(sale.getId());
+        assertThat(found.getOverrideGrantedBy()).isNull();
+        assertThat(found.getLines()).containsExactly(TOFU_TWICE, SaleLine.builder()
+                .description("Mug, blue")
+                .unitPrice(money("4.50"))
+                .quantity(new Quantity(2))
+                .priceAuthorizedBy(MANAGER)
+                .build());
+        // a line of the catalog names no Manager
+        assertThat(found.getLines().getFirst().getPriceAuthorizedBy()).isNull();
+        assertThat(found.total()).isEqualTo(money("14.00"));
+    }
+
+    /*
+        One override used twice, from the same stored state: the second save would add a
+        second line on the strength of an override which is spent. The version refuses
+        it.
+     */
+    @Test
+    void secondLineAtManualPriceMadeFromTheSameOverrideIsRefused() {
+        Sale sale = newSaleOf(CASHIER);
+        gatewayOps.saveSale(sale);
+        gatewayOps.saveSale(load(sale.getId()).grantOverride(MANAGER));
+        Sale loadedByOne = load(sale.getId());
+        Sale loadedByOther = load(sale.getId());
+        gatewayOps.saveSale(loadedByOne.recordLineAtManualPrice("Mug, blue", money("4.50"), new Quantity(1)));
+
+        assertThatThrownBy(() -> gatewayOps.saveSale(
+                loadedByOther.recordLineAtManualPrice("Mug, red", money("0.10"), new Quantity(9))))
+                .isInstanceOf(OptimisticLockingError.class);
+
+        assertThat(load(sale.getId()).getLines()).singleElement()
+                .satisfies(line -> assertThat(line.getDescription()).isEqualTo("Mug, blue"));
     }
 
     private Sale load(SaleId saleId) {

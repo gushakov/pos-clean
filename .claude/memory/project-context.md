@@ -36,7 +36,7 @@ htmx + Thymeleaf UI. Tutorial/showcase, not production.
 | Lombok | Boot-managed, annotation processor configured |
 | Tests | JUnit 5, `spring-boot-starter-webmvc-test`, `-security-test`, ArchUnit 1.5.1, Testcontainers (PostgreSQL) for `*IT` |
 | Database | PostgreSQL 15.12 from `docker-compose.yaml` (host port **5433**, database `poscleandb`) |
-| Schema | Flyway (`spring-boot-starter-flyway`), `src/main/resources/db/migration` (`V1.0__sale.sql`, `V2.0__sale_lines.sql`, `V3.0__sale_status_and_tax.sql`) |
+| Schema | Flyway (`spring-boot-starter-flyway`), `src/main/resources/db/migration` (`V1.0__sale.sql`, `V2.0__sale_lines.sql`, `V3.0__sale_status_and_tax.sql`, `V4.0__manager_override.sql`) |
 | Persistence adapter | Spring Data JDBC (`spring-boot-starter-data-jdbc`) + MapStruct 1.6.3 |
 | Identifiers | JNanoID 2.0.0 (`com.aventrix.jnanoid:jnanoid`): short random strings |
 
@@ -55,7 +55,7 @@ Root package `com.github.posclean` (holds `PosCleanApplication`).
 | `core.model.money` | `Money` |
 | `core.model.user` | `UserId` |
 | `core.port` | `ErrorHandlingPresenterOutputPort` |
-| `core.port.security` | `SecurityOperationsOutputPort`, `SecurityError` and its three subtypes |
+| `core.port.security` | `SecurityOperationsOutputPort`, `SecurityError` and its four subtypes |
 | `core.port.persistence` | `PersistenceGatewayOutputPort`, `PersistenceOperationsError` |
 | `core.port.concurrency` | `OptimisticLockingError` |
 | `core.port.catalog` | `CatalogOperationsOutputPort`, `CatalogItem` (boundary object) |
@@ -75,7 +75,7 @@ Root package `com.github.posclean` (holds `PosCleanApplication`).
 | `infrastructure.adapter.tax` | `FlatRateTaxAdapter` (stub) |
 | `infrastructure.adapter.ids` | `JNanoIdsAdapter` |
 | `infrastructure.adapter.transaction` | `SpringTransactionAdapter` |
-| `infrastructure.adapter.security` | `SpringSecurityAdapter` |
+| `infrastructure.adapter.security` | `SpringSecurityAdapter`, `ManagerOverrideCodes` (stub registry of override codes) |
 
 Templates: `src/main/resources/templates/<summarygoal>/`, shared ones in `common/`.
 
@@ -85,8 +85,9 @@ Templates: `src/main/resources/templates/<summarygoal>/`, shared ones in `common
 - `src/main/resources/application.properties`: application name, the datasource of the
   docker-compose database, one Thymeleaf setting.
 - `GET /` → `WelcomeController` → `WelcomeUseCase` → `WelcomePresenter` → `welcome/home`.
-- `GET /checkout`, `POST /sales`, `GET /sales/{saleId}`, `POST /sales/{saleId}/lines`
-  and `POST /sales/{saleId}/end-of-item-entry`
+- `GET /checkout`, `POST /sales`, `GET /sales/{saleId}`, `POST /sales/{saleId}/lines`,
+  `POST /sales/{saleId}/end-of-item-entry`, `POST /sales/{saleId}/override` and
+  `POST /sales/{saleId}/lines/at-manual-price`
   → `ProcessSaleController` → `ProcessSaleUseCase` → `ProcessSalePresenter` →
   `checkout/checkout`, `checkout/sale`, `checkout/sale-page`.
 - Unit tests (`test` phase, no Docker): `ArchitectureTest` (ArchUnit), one `*UseCaseTest`
@@ -122,14 +123,15 @@ Templates: `src/main/resources/templates/<summarygoal>/`, shared ones in `common
 | Actor | Role in UC1 | Authentication |
 |---|---|---|
 | `Cashier` | primary actor | in-memory users `cashier` and `cashier2`, role `CASHIER` |
-| `Manager` | performs override operations | in-memory user `manager`, role `MANAGER` |
+| `Manager` | authorizes override operations, at the register of a Cashier | by the override code `4711`, typed in the Cashier's session; also the in-memory user `manager`, role `MANAGER`, who is refused at the checkout |
 
-Each demo user's password is its name.
+Each demo user's password is its name. The override code is declared next to the users,
+in `SecurityConfig`.
 
 ## Use case index
 
 | Use case | Status |
 |---|---|
 | `welcome` — `userVisitsWelcomePage`, one Bootstrap page | implemented; open to anyone, links to the checkout |
-| `checkout` — Process Sale (Larman UC1) | five interactions of about 25: `cashierVisitsCheckout`, `cashierStartsNewSale`, `cashierRequestsRecovery`, `cashierEntersItem`, `cashierEndsItemEntry`. Requirements in `uc1-process-sale.md`, the agreed cut in `design-notes.md` §Cut of UC1 into interactions |
+| `checkout` — Process Sale (Larman UC1) | seven interactions of about 25: `cashierVisitsCheckout`, `cashierStartsNewSale`, `cashierRequestsRecovery`, `cashierEntersItem`, `cashierEndsItemEntry`, `managerAuthorizesOverride`, `cashierEntersItemAtManualPrice`. Requirements in `uc1-process-sale.md`, the agreed cut in `design-notes.md` §Cut of UC1 into interactions |
 | `continuesale` — subcase `cashierContinuesSale(saleId)` | implemented; the opening of every interaction of `checkout` which acts on an existing sale |
