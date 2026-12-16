@@ -1,6 +1,7 @@
 package com.github.posclean.infrastructure.adapter.web;
 
 import com.github.posclean.infrastructure.AbstractPostgresIT;
+import lombok.Value;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -82,6 +83,40 @@ class OneWayFlowIT extends AbstractPostgresIT {
                 .andExpect(content().string(not(containsString("secret detail"))));
     }
 
+    /*
+        What a template is handed, and what a mistyped name costs. A template tests the
+        flags of a typed view model: these three cases are why the model is an object
+        and not loose entries of the map.
+     */
+
+    @Test
+    void flagOfTypedViewReachesTheTemplate() throws Exception {
+        mockMvc.perform(get("/test/view"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("SHOWN BY THE VIEW")))
+                .andExpect(content().string(not(containsString("HIDDEN BY THE VIEW"))));
+    }
+
+    // a name which is in no model is not an error: what depends on it is left out,
+    // and nothing says so
+    @Test
+    void variableWhichNoModelHoldsIsSilentlyFalse() throws Exception {
+        mockMvc.perform(get("/test/unknown-variable"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("RENDERED ALL THE SAME")))
+                .andExpect(content().string(not(containsString("SHOWN FOR A VARIABLE NOBODY SET"))));
+    }
+
+    // a name which the view does not have fails the rendering, so a mistyped flag
+    // cannot make a control disappear quietly
+    @Test
+    void propertyWhichTheViewDoesNotHaveFailsTheRendering() throws Exception {
+        mockMvc.perform(get("/test/unknown-property"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(content().string(containsString("Something went wrong")))
+                .andExpect(content().string(not(containsString("BEFORE THE UNKNOWN PROPERTY"))));
+    }
+
     @TestConfiguration
     static class Config {
 
@@ -135,6 +170,33 @@ class OneWayFlowIT extends AbstractPostgresIT {
         public void error() {
             renderer.renderError(new IllegalStateException("secret detail"));
         }
+
+        @GetMapping("/test/view")
+        public void view() {
+            renderer.render("test/view", Map.of("view", new ProbeView(true, false)));
+        }
+
+        @GetMapping("/test/unknown-variable")
+        public void unknownVariable() {
+            renderer.render("test/unknown-variable", Map.of());
+        }
+
+        @GetMapping("/test/unknown-property")
+        public void unknownProperty() {
+            renderer.render("test/unknown-property", Map.of("view", new ProbeView(true, false)));
+        }
+
+    }
+
+    /**
+     * A view model as a presenter builds one: a typed object whose flags a template
+     * tests, and nothing else.
+     */
+    @Value
+    public static class ProbeView {
+
+        boolean shown;
+        boolean hidden;
 
     }
 
