@@ -86,6 +86,10 @@ created when an interaction must persist or present it, and behaviour moves onto
 when a second interaction needs the same computation. Which of Larman's classes survive
 is something the project is meant to show, not assume.
 
+As practised, the second half of that rule holds for derived computations only: a
+change of state went onto `Sale` with its first caller (§Does the implementation live
+up to the promise?).
+
 The actors are `Cashier` and `Manager` only. The Customer is a stakeholder who acts
 through the Cashier; there is no self-service checkout.
 
@@ -240,9 +244,10 @@ mode", "Manager-authorized mode"). Agreed on 2026-12-14:
 - *An option exists once its interaction does.* The function itself was written with
   the second state of a sale (§Agreed for the end of item entry); until then the use
   case stated the set inline.
-- *URLs stay in the web adapter.* A template shows the control of an option under a
-  membership test on the set it was handed; an integration test renders the view with
-  an empty set and asserts that no control appears.
+- *URLs stay in the web adapter.* A template shows the control of an option because the
+  view it is handed says so, and the presenter built that view from the set (§Why a
+  template is handed a view model); an integration test renders the page with an empty
+  set and asserts that no control appears.
 
 **Manager override.** Designed and written for 3a-2b: see §Agreed for the Manager
 override. What was proposed here on 2026-12-14 held: `managerAuthorizesOverride` runs at
@@ -350,6 +355,79 @@ promised a fallback without htmx which does not exist, since the answer is a fra
 - **A listener on `htmx:config:request`** is client script.
 
 A form remains the control for an interaction which takes input, with `hx:post` on it.
+
+## Why a template is handed a view model
+
+Decided on 2026-12-16 and written the same day. What exists is in
+`project-context-extended.md` §Frontend specifics.
+
+The templates were handed the `Sale` and the set of options, and decided from them:
+`checkout/sale.html` had 19 conditional expressions, of which 5 tested an option, 5 read
+a flag the presenter had set and 9 read the model. Nothing leaked to the browser: all of
+it ran on the server. What was wrong was on the server too:
+
+- the template was the one place where adapter code called methods of the model with
+  no compiler and no architecture test behind it;
+- it held rules it could not know: a `?.` on the Manager of an override (it could not
+  rely on "this option means there is an override"), a `th:if` which guarded the
+  throwing `totalWithTax()`, and `sale.acceptsItems()` asked beside the options it had
+  been handed;
+- none of these decisions was tested below an integration test which needs a database
+  container.
+
+It is Martin's presenter (*Clean Architecture*, "Presenters and Humble Objects"; cited
+from memory): the presenter puts a flag in the view model for a button which is greyed
+out, and the view moves data to the screen.
+
+- **A typed object, not flags in the model map.** Flags derived from the options alone
+  would have been a renaming, `options.contains('ENTER_ITEM')` as `canEnterItem`, and a
+  loose entry of the map fails as quietly as before: a name which no model holds is
+  `null`, so false, and the control is gone without a word. A property which a typed
+  view does not have fails the rendering. Both were checked on the engine before
+  anything was built on them.
+- **The template is not handed the sale at all.** With the sale still within reach,
+  nothing stops a template from asking it again. The value of the change is in the nine
+  decisions which read the model, not in the five which read an option.
+- **The presenter reads facts and asks no question.** It reads getters, totals and the
+  status; it never calls a predicate of `Sale`. What a sale accepts is the question the
+  use case asked when it computed the options, and a second answer, given in the web
+  adapter, could differ from the first. This is the line which keeps "the presenter has
+  work to do" from becoming "the presenter decides": it translates (an option into a
+  control, a status into a line of text, an amount into digits) and it lays out (which
+  field has the focus). Availability is not its business.
+- **A question is recognised by its shape.** The architecture rule refuses a call from
+  the web adapter to a method of a model which returns a boolean and is no getter. A
+  boolean fact read through a getter stays allowed. The price is a naming convention: a
+  predicate named `is...` would pass.
+- **A control with inputs is an object, present exactly when its option is.** It brings
+  what the control shows: the manual-price form carries the Manager it names. The data
+  arrives with the option which justifies it, which is what the `?.` was missing. A
+  sale handed that option while it holds no override gets the form and no name: the
+  option decides, and the presenter does not check the pair.
+- **A flag is a boolean, never the presence of a text.** `th:if` reads the texts
+  "false", "off" and "no" as false, and an item identifier can be any of them.
+- **What a message names is a field of its own.** The "not found" message does not read
+  the identifier from the item form: it must not depend on the form being there.
+- **"Awaits payment" is read from the status**, where the template asked
+  `acceptsItems()`. The two agree while a sale has two statuses.
+- **The work landed in one function, not in each `present*`.** A recovered sale which
+  awaits payment shows the tax rows of one which has just ended item entry: what a page
+  shows of a sale is a function of the stored sale and of the options, and an outcome
+  adds a message, what was typed and a status. See §Methodology assessment for what
+  that says of the named outcomes.
+- **The mapping stays private in the presenter**, tested through `present*`, so that a
+  test reads "this outcome, this view". It is extracted when it outgrows the class.
+- **The grammar of a template is a test, and it is strict on purpose.** An attribute
+  which is not listed is refused, so `th:with` and `th:switch`, the two ways a decision
+  would come back, need a deliberate change of the test. Resolving each path against
+  the class of the view by reflection was considered and left out: the engine already
+  fails on a path which names nothing.
+- **The type of the view is declared for the IDE**, in a comment Thymeleaf removes. It
+  is the editor's convention, not the engine's, and nothing at run time reads it.
+
+Left out, on purpose: the five outcome flags moved onto the view as they were (see
+§Open threads, "One message slot"), and the UI text stayed in the templates (§Why UI
+strings are hard-coded).
 
 ## Agreed for item entry
 
@@ -841,6 +919,20 @@ something a status alone does not (the same status, two sets), though still from
 sale alone. What the slice did not test is the override as admissibility: no outcome
 "this needs an override" exists, and the void will need one.
 
+After the view model (§Why a template is handed a view model), the first change made
+for the presenter alone: no methodology module covers a presenter of server-rendered
+templates, and the convention was worked out here. The presenter went from the thinnest
+artifact of the project, a map and the name of a template, to one with a rule of its
+own and a unit test. It also showed where the named outcomes of the presenter port
+carry information. The four success outcomes of a control have one body and hand over
+the view of the stored sale: when a page is a function of stored state, every success
+is "the sale as it is, with its options". A named outcome says something the state does
+not only on the side of the refusals (what was typed, why, which status). The success
+methods stay apart in the port, as the place where steps 8 and 9 will differ; today
+they document the interaction and decide nothing. It is a second place where the
+hypermedia thesis and the methodology pull apart (§Is UC1 a good exercise, "Two theses
+compete").
+
 ### Is UC1 a good exercise for Clean DDD? (assessment of 2026-12-14)
 
 Taken after two interactions, neither with domain logic: no load-guard-mutate, no
@@ -892,6 +984,86 @@ four-step shape of a writing interaction and the single-use grant come out clean
 there, the demo is convincing; if they need exceptions, that is the more interesting
 result to write about.
 
+### Does the implementation live up to the promise? (assessment of 2026-12-16)
+
+Taken after seven interactions of about 25: steps 2 to 5 and the Manager override, no
+payment yet. These are readings proposed in a discussion, not decisions. Where one
+takes a position on an open thread, the thread says so.
+
+**The input port is more than ceremony**, for three things a model-first start would
+not have given. It forced the sorting of the extensions: a method name for every step
+an actor initiates is what produced "Where an extension goes". It found holes in the
+text (§Is UC1 a good exercise). And it names the actor where the framework cannot:
+`managerAuthorizesOverride` runs under the principal of the Cashier.
+
+**The process is not visible in the input port alone.** An interface has no order.
+What the code delivers is three files: who acts is the input port, what is shown for
+which outcome is the presenter port, when a step is available is `offeredBy`. The
+"when" of the input port is JavaDoc ("Not offered on a sale without a line"), which
+says `offeredBy` again in prose: the one rule of the core which is stated twice with
+nothing to keep the two together. Within an interaction the promise is kept
+(`cashierEntersItem` reads as steps 3, 3b, 3a and 4). Across interactions it is kept by
+`offeredBy` and by nothing else, which is the state machine of Larman's ch. 29.
+
+**What is ceremony.** The envelope of an interaction (the subcase, the guard, two
+`catch`), and the success outcomes of the presenter port (see above, after the view
+model). One class for the whole user goal has eight collaborators at seven
+interactions, and each interaction uses a few of them; the split by phase stays
+rejected for the reasons of §Cut of UC1 into interactions.
+
+**Interactions first, the model after.** The gain is "a scenario makes a state" (§Why
+two regimes): status and tax as two facts, the override as a slot which ends on a line,
+`priceAuthorizedBy`. Noun analysis would have produced none of them, and Larman's
+`isComplete`, which nothing reads, is the counter-exhibit. Two reservations:
+
+- *The rule which is practised is not the one which was stated.* §Why the model is not
+  written first says that behaviour moves onto a model when a second interaction needs
+  the same computation. Every transition of `Sale` has one caller and went onto the
+  model at once. As practised: a change of state is the model's from its first caller,
+  and only a derived computation waits for a second.
+- *The model is shaped by one use case.* The four predicates of `Sale` map one to one
+  onto four options, and `AWAITING_PAYMENT` is named for the next step. With one use
+  case on the aggregate, a domain model cannot be told from the state record of
+  Process Sale. *Handle Returns* remains the test.
+
+**Against Larman's classes: fewer nouns, more state.** `Store` is gone and nothing is
+lost. `ProductCatalog` and `ProductDescription` became a port and a boundary object,
+and the line keeps the price it was given, where his line asks the description. His
+controller is the input port; `Register.currentSale` is the subcase, now checked on
+every request. Part of the simplification is state which moved from the controller and
+the session onto the aggregate. There is one loss. Extension `*a` is a mode of the
+System, and its own examples (a cash balance change, resuming a suspended sale on
+another register) concern no sale in progress: without a register, a grant has only a
+sale to be stored on. And half the verdict is missing: `Payment`, the price rules (the
+"pluggable business rules" of the special requirements) and the accounting and
+inventory adapters are not written.
+
+**The two enums are not the dichotomy.** `SaleStatus` is the nodes of a state machine
+and `ProcessSaleOption` its edges; every state machine has both, Larman's included. The
+pair which is Martin's application rule against enterprise rule is the predicates of
+`Sale` against the options, and today that pair is an identity: `offeredBy` is four
+`if`s over four predicates. The predicates are then `sale.options()` written as four
+booleans, the "`Delivery` mistake" one level down. The evidence of §Why the options
+belong to the use case (`START_NEW_SALE`, `REQUEST_RECOVERY`) is about options no sale
+would have claimed, the two which are not in the function.
+
+**The decision is inevitable; its place is the project's.** A hypermedia system must
+decide somewhere which controls it sends. Usually that hides in a link assembler of the
+adapter, or in the client. What is added here is the set as a value, computed in the
+use case and handed through the presenter port. The two layers stand in a subset
+relation: what is offered is accepted, and a rule of the use case only narrows. It
+holds by construction as long as the predicates are shared. `ProcessSaleOptionTest` is
+a table of sets per state and does not test that the transition of an offered option
+is accepted; an option which reads the actor or other sales will need that test.
+
+**Where the dichotomy is strained is `Sale`.** By Martin's criterion an enterprise rule
+would exist without the system, and "item entry mode" and "Manager-authorized mode"
+are, in Larman's words, modes of the System. Interactions which hold no conversation
+need the state of the process stored, and the sale is the only stored thing: state of
+the application sits in the enterprise object. §Why two regimes accepts that. Two
+positions follow, each on an open thread: a status is named for a fact, and "at least
+one line" is a rule of the use case.
+
 ## Open threads
 
 - **Scope of UC1.** Which extensions the demo implements. Larman himself leaves 7c
@@ -909,11 +1081,18 @@ result to write about.
   The test proposed for a check in a transition: name the fact of the sale which would
   become false. `recordLine` passes (the tax was calculated for these lines). 3-6a runs
   to step 6: removing the last line of a sale which has its tax forces the answer.
+  Position of 2026-12-16, not acted on: the use case's. No fact of a sale becomes false
+  when item entry ends without a line, and in `offeredBy` alone it would be the first
+  step the model accepts and the use case does not offer. The last line of a taxed sale
+  can still overturn it.
 - **A status named for a fact or for the next step.** `AWAITING_PAYMENT` names what
   comes next, which is the vocabulary of options. Named for the fact (item entry has
   ended), 5a-1a would need no constant: "ended, and no tax" is derived in `offeredBy`.
   Against it: the sale is deliberately the state of the process, so a status which
-  reads like Larman's mode is the design. To decide with 5a-1a.
+  reads like Larman's mode is the design. To decide with 5a-1a. Position of 2026-12-16,
+  not acted on: the fact. The model then stores facts, `offeredBy` derives the mode
+  from them, and the function stops being an identity without waiting for a second use
+  case.
 - **A lost version check and a stale page.** Both are an actor who acted on a view
   which is no longer true. The page caught by the guard is presented (409, the sale as
   it is); the write caught at the save reaches `presentError` (500). The named outcome
@@ -950,7 +1129,9 @@ result to write about.
   kind. With 4a or the void (3-6a-2a) an override given for one could be spent on the
   other: it then needs a scope, named by whoever asks for it. The void is also the
   other order (attempt, refusal, override, repeat), and its line disappears, so the
-  Manager has no line to be written on.
+  Manager has no line to be written on. Wider than scope is where a grant lives when
+  it concerns no sale in progress, as Larman's own examples of `*a` do: there is no
+  register to hold it (§Does the implementation live up to the promise?).
 - **An override which is given and not wanted.** It stays on the sale until spent or
   until item entry ends; no control gives it back. Larman's "System reverts to
   Cashier-authorized mode" follows the operation and says nothing of an override which
@@ -997,7 +1178,9 @@ result to write about.
   opened by `command="show-modal"` and closed by `command="close"` or Escape, the code
   field taking the focus in it, the dialog gone after the swap, the browser not offering
   to keep the code, the manual-price panel taking the focus. All of it is asserted on
-  the HTML only.
+  the HTML only. After the templates were handed a view (2026-12-16) the application
+  was run by hand and reported working; which of these items were looked at is not
+  recorded.
 - **The refusals cannot be reached from a control today, except by a forged request.**
   A change of user changes the CSRF token, so a stale tab never gets as far as the use
   case (§Why a stale page is told to reload, and by whom). They become reachable within
@@ -1009,6 +1192,20 @@ result to write about.
   stale), at the price of sending the lines again. The alternative, a message slot
   which a rejection alone targets, is the same question as where `presentError` lands;
   to decide as one.
+- **One message slot, and where its text lives.** `SaleView` has five outcome flags of
+  which one at most is raised, and the template five alert blocks: one slot written as
+  five. A single slot needs either the text in the presenter (against §Why UI strings
+  are hard-coded) or a key which the template turns into a text, a `th:switch`, which
+  the template grammar refuses today. It goes with the thread above and with
+  "`presentError` under htmx": the three ask what a rejection sends and where it lands.
+- **The refusal pages are handed a loose text.** `sale-not-found` and
+  `sale-of-another-cashier` read `saleId` from the model map and not from a view. They
+  decide nothing, but a mistyped name there is silent, and the template grammar allows
+  the plain variable. A view for a page of one text was judged not worth its class.
+- **An outcome which is handed more than it shows.** `presentErrorIfOptionIsNotOffered`
+  receives the step which was taken, and the web presenter does not use it: the page
+  says the same for every option. The parameter stays in the port, where another
+  presenter could name the step.
 - **An htmx `GET` with an expired session.** Every control is a `POST` and is refused
   at the CSRF check first. htmx 4 requests the URL again on back and forward; with an
   expired session that request meets the login redirect, not the stale-page handler.
