@@ -35,8 +35,13 @@ in this repository. Deep-dive narrative documents also live under `.claude/memor
   (Thymeleaf fragments swapped by htmx). Every option the actor may take next is
   decided in a use case and rendered as a hypermedia control (HATEOAS); the browser
   displays HTML and nothing else. No domain, validation or workflow rule is written in
-  client-side JavaScript, and no template decides by itself whether a control is shown —
-  it renders what the presenter was told to present.
+  client-side JavaScript.
+- **A template decides nothing.** It is handed a view model, built by its presenter
+  from the outcome of the use case, and moves it to the page: it is never handed a
+  type of the core, and its expressions are plain paths into the view. The presenter
+  reads the options it was handed and facts of the model; it asks a model no yes-or-no
+  question. `TemplateGrammarTest` and `ArchitectureTest` hold both rules. The
+  conventions are in `project-context-extended.md` §Frontend specifics.
 - **Public repository.** Tracked files (including everything under `.claude/`) carry no
   machine path, workstation user name, institutional host name or internal library /
   project name. Machine-specific notes go in the untracked `CLAUDE.local.md`.
